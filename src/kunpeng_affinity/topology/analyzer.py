@@ -202,14 +202,9 @@ def _resolve_numa(
         raise TopologyError(f"conflicting NUMA evidence: {evidence}")
 
     selected = candidates[0][0]
-    preferred_sources = [source for node, source in candidates if node == selected]
-    source = next(
-        (item for item in preferred_sources if item == "endpoint"),
-        next(
-            (item for item in preferred_sources if item.startswith("ancestor:")),
-            preferred_sources[0],
-        ),
-    )
+    # Candidates are collected endpoint-first, so the first agreeing source
+    # already ranks endpoint over ancestors over local_cpulist evidence.
+    source = next(source for node, source in candidates if node == selected)
     return selected, source, tuple(diagnostics)
 
 
