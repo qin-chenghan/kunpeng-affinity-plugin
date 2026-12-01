@@ -136,13 +136,10 @@ not make every installation failure strict: version/signature checks still
 follow `KUNPENG_AFFINITY_MODE`. To compare binding against no binding, disable
 the framework's own binding in the baseline; plugin `off` alone is insufficient.
 
-The supported vLLM base versions are 0.23.0, 0.25.1, and 0.26.0. Vendor-local
-builds such as `0.25.1+ascend.8.0` are accepted when their upstream base
-version is listed; upstream post/dev releases are not implicitly accepted.
-The 0.25.1 baseline is included for Ascend deployment compatibility and still
-requires the target environment's end-to-end validation before production use.
-The 0.26.0 baseline has additionally passed forced-generic and
-automatic-fallback short-lived subprocess diagnostics.
+The supported vLLM base version is 0.23.0. Vendor-local builds such as
+`0.23.0+corex.5.0.0` are accepted because their upstream base version is
+0.23.0; other upstream bases and upstream pre/post/dev releases are not
+accepted.
 
 ## SGLang plugin behavior
 
@@ -168,9 +165,8 @@ fallback behavior continues; `strict` raises from the query hook.
 `SGLANG_AUTO_NUMA_BIND=0` and explicit `server_args.numa_node` are always
 respected.
 
-This first adapter covers SGLang 0.5.18 and the observed 0.5.17.dev386+gc5bd3d7dc
-compatibility build on the ordinary Engine subprocess path. It validates the
-target NUMA-query signature before registering the Hook. The Data Parallel
+This adapter covers SGLang 0.5.18 on the ordinary Engine subprocess path. It
+validates the target NUMA-query signature before registering the Hook. The Data Parallel
 controller and Ray actor path have separate launch/binding code; generic
 fallback is explicitly skipped there until those paths are validated. Generic
 fallback is also skipped when `SGLANG_SET_CPU_AFFINITY=1`, because that feature
@@ -199,11 +195,11 @@ SGLANG_PLUGINS=kunpeng_affinity sglang serve /path/to/model
 ```
 
 The source-level entry point and fake-runtime tests prove packaging and hook
-semantics. In addition, an Ascend TP=4 service on the observed 0.5.17.dev386+gc5bd3d7dc
-build has completed startup and inference requests with plugin and generic
-NUMA-path logs. Per-process rank, CPU-affinity, and memory-policy evidence is
-still pending, so this does not yet establish a complete multi-GPU lifecycle
-or a formal performance result. See
+semantics. A previous Ascend TP=4 run on the 0.5.17.dev386+gc5bd3d7dc build
+completed startup and inference requests, but that build is outside the current
+0.5.18-only version gate. Per-process rank, CPU-affinity, and memory-policy
+evidence is still pending, so this does not yet establish a complete multi-GPU
+lifecycle or a formal performance result. See
 `docs/sglang-ascend-tp4-validation-progress.md`.
 
 ## One-command Iluvatar validation

@@ -12,8 +12,8 @@ When a framework has no usable GPU-to-NUMA result, the plugin supplements the re
 
 | Framework | Supported base versions | Notes |
 |---|---|---|
-| vLLM | `0.23.0`, `0.25.1`, `0.26.0` | Vendor-local suffixes of these base versions are accepted. Other versions are not implicitly compatible. |
-| SGLang | `0.5.18`, `0.5.17.dev386+gc5bd3d7dc` | Ordinary Engine subprocess path. Data Parallel and Ray paths are outside the current support scope. |
+| vLLM | `0.23.0` | Vendor-local suffixes of this base version are accepted. Other versions are not implicitly compatible. |
+| SGLang | `0.5.18` | Ordinary Engine subprocess path. Data Parallel and Ray paths are outside the current support scope. |
 
 A version match only means that the plugin permits Hook installation. It does not prove every hardware, Runtime, and launch path. Complete the real-service verification in Section 8 before deployment.
 

@@ -58,13 +58,14 @@ No logical device is associated with a host GPU by enumeration order.
 
 ## Current boundary
 
-The implementation accepts the validated source baseline 0.5.18 and the
-observed compatibility build 0.5.17.dev386+gc5bd3d7dc, and checks the target NUMA-query
-signature before registering the Hook. An Ascend TP=4 service on the observed
-0.5.17.dev386+gc5bd3d7dc build has completed startup and inference requests with plugin
-registration and generic NUMA-path logs. This moves the ordinary Engine path
-beyond source-only validation, but per-process rank, CPU-affinity, and memory-
-policy evidence is still pending. The preliminary performance samples are not
+The implementation accepts only the validated base version 0.5.18 and checks
+the target NUMA-query signature before registering the Hook. The observed
+compatibility build 0.5.17.dev386+gc5bd3d7dc is outside the current version
+gate. An Ascend TP=4 service on that build completed startup and inference
+requests with plugin registration and generic NUMA-path logs; that run remains
+historical evidence only. This moves the ordinary Engine path beyond
+source-only validation, but per-process rank, CPU-affinity, and memory-policy
+evidence is still pending. The preliminary performance samples are not
 a final performance result; see `sglang-ascend-tp4-validation-progress.md`.
 
 The adapter does not claim Data Parallel controller or Ray actor coverage.
