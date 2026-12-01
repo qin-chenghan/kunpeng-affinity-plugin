@@ -304,7 +304,10 @@ class SglangHookDecisionTest(unittest.TestCase):
 
     def test_explicit_node_is_preserved(self) -> None:
         server_args = types.SimpleNamespace(numa_node=[7])
-        with patch("kunpeng_affinity.sglang_plugin._generic_node") as generic:
+        with (
+            patch("kunpeng_affinity.sglang_plugin._generic_node") as generic,
+            self.assertLogs("kunpeng_affinity.sglang_plugin", level="WARNING") as captured,
+        ):
             result = _around_numa_query(
                 lambda _args, _gpu: 7,
                 server_args,
@@ -315,10 +318,14 @@ class SglangHookDecisionTest(unittest.TestCase):
 
         self.assertEqual(result, 7)
         generic.assert_not_called()
+        self.assertTrue(any("source=explicit generic_attempted=false" in message for message in captured.output))
 
     def test_native_node_wins_over_generic_fallback(self) -> None:
         server_args = types.SimpleNamespace(numa_node=None)
-        with patch("kunpeng_affinity.sglang_plugin._generic_node", return_value=4) as generic:
+        with (
+            patch("kunpeng_affinity.sglang_plugin._generic_node", return_value=4) as generic,
+            self.assertLogs("kunpeng_affinity.sglang_plugin", level="WARNING") as captured,
+        ):
             result = _around_numa_query(
                 lambda _args, _gpu: 2,
                 server_args,
@@ -329,6 +336,7 @@ class SglangHookDecisionTest(unittest.TestCase):
 
         self.assertEqual(result, 2)
         generic.assert_not_called()
+        self.assertTrue(any("source=native generic_attempted=false" in message for message in captured.output))
 
     def test_generic_node_is_used_when_native_query_is_empty(self) -> None:
         server_args = types.SimpleNamespace(numa_node=None, dp_size=1, use_ray=False)
@@ -370,16 +378,24 @@ class SglangHookDecisionTest(unittest.TestCase):
     def test_expected_discovery_failure_skips_and_strict_failure_raises(self) -> None:
         server_args = types.SimpleNamespace(numa_node=None)
         error = DeviceMappingError("identity unavailable", code="RUNTIME_IDENTITY_UNAVAILABLE")
-        with patch("kunpeng_affinity.sglang_plugin._generic_node", side_effect=error):
-            self.assertIsNone(
-                _around_numa_query(
-                    lambda _args, _gpu: None,
-                    server_args,
-                    0,
-                    mode=PluginMode.AUTO,
-                    provider="auto",
-                )
+        with (
+            patch("kunpeng_affinity.sglang_plugin._generic_node", side_effect=error),
+            self.assertLogs("kunpeng_affinity.sglang_plugin", level="WARNING") as captured,
+        ):
+            result = _around_numa_query(
+                lambda _args, _gpu: None,
+                server_args,
+                0,
+                mode=PluginMode.AUTO,
+                provider="auto",
             )
+
+        self.assertIsNone(result)
+        self.assertIn(
+            "decision=fallback source=generic generic_attempted=true fallback=framework_native",
+            "\n".join(captured.output),
+        )
+        with patch("kunpeng_affinity.sglang_plugin._generic_node", side_effect=error):
             with self.assertRaises(DeviceMappingError):
                 _around_numa_query(
                     lambda _args, _gpu: None,
@@ -388,6 +404,27 @@ class SglangHookDecisionTest(unittest.TestCase):
                     mode=PluginMode.STRICT,
                     provider="auto",
                 )
+
+    def test_unsupported_call_site_skip_is_audited(self) -> None:
+        server_args = types.SimpleNamespace(numa_node=None, dp_size=2, use_ray=False)
+        with (
+            patch("kunpeng_affinity.sglang_plugin._generic_node") as generic,
+            self.assertLogs("kunpeng_affinity.sglang_plugin", level="WARNING") as captured,
+        ):
+            result = _around_numa_query(
+                lambda _args, _gpu: None,
+                server_args,
+                0,
+                mode=PluginMode.AUTO,
+                provider="auto",
+            )
+
+        self.assertIsNone(result)
+        generic.assert_not_called()
+        self.assertIn(
+            "decision=skip source=generic generic_attempted=false fallback=framework_native",
+            "\n".join(captured.output),
+        )
 
     def test_unexpected_generic_error_propagates_in_auto_mode(self) -> None:
         server_args = types.SimpleNamespace(numa_node=None)

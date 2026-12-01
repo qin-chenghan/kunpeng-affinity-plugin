@@ -88,6 +88,15 @@ class VllmAffinityAdapter:
                 yield
             return
 
+        if call.numa_bind and getattr(call.parallel_config, "numa_bind_nodes", None) is not None:
+            self.logger.warning(
+                "[kunpeng-affinity] decision=delegate source=explicit "
+                "generic_attempted=false process_kind=%s local_rank=%s nodes=%s",
+                call.process_kind,
+                call.local_rank,
+                getattr(call.parallel_config, "numa_bind_nodes"),
+            )
+
         if should_resolve(call.parallel_config, call.process_kind):
             with automatic_affinity_context(
                 current=self.current,

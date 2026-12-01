@@ -366,6 +366,30 @@ class VllmPluginTest(unittest.TestCase):
         resolver.assert_not_called()
         self.assertEqual(config.parallel_config.numa_bind_nodes, [2])
 
+    def test_explicit_nodes_emit_delegate_audit_log(self) -> None:
+        config = types.SimpleNamespace(
+            parallel_config=types.SimpleNamespace(
+                numa_bind=True,
+                numa_bind_nodes=[2],
+            )
+        )
+        with (
+            patch.object(vllm_plugin, "resolve_automatic_nodes") as resolver,
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.26.0"),
+            self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+        ):
+            vllm_plugin.install()
+            with self.numa_utils.configure_subprocess(config, 0):
+                pass
+
+        resolver.assert_not_called()
+        self.assertTrue(
+            any(
+                "decision=delegate source=explicit generic_attempted=false" in message
+                for message in captured.output
+            )
+        )
+
     def test_forced_generic_path_respects_disabled_numa_bind(self) -> None:
         config = types.SimpleNamespace(
             parallel_config=types.SimpleNamespace(
@@ -447,6 +471,35 @@ class VllmPluginTest(unittest.TestCase):
         self.assertFalse(hasattr(config.parallel_config, "_kunpeng_affinity_transaction"))
         self.assertEqual(self.calls, [(config, 0, None, "worker")])
         self.assertFalse(resolver.call_args.kwargs["force_generic"])
+
+    def test_native_delegate_emits_audit_log(self) -> None:
+        config = types.SimpleNamespace(
+            parallel_config=types.SimpleNamespace(
+                numa_bind=True,
+                numa_bind_nodes=None,
+                numa_bind_cpus=None,
+            )
+        )
+        with (
+            patch.object(vllm_plugin, "_current_platform", return_value=object()),
+            patch.object(
+                vllm_plugin,
+                "resolve_automatic_nodes",
+                return_value=self.resolution([1, 1, 3, 3], "native"),
+            ),
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
+            self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+        ):
+            vllm_plugin.install()
+            with self.numa_utils.configure_subprocess(config, 0):
+                pass
+
+        self.assertTrue(
+            any(
+                "decision=delegate source=native generic_attempted=false" in message
+                for message in captured.output
+            )
+        )
 
     def test_committed_plugin_marker_is_reused_without_resolving_again(self) -> None:
         config = types.SimpleNamespace(
@@ -659,6 +712,7 @@ class VllmPluginTest(unittest.TestCase):
 
         self.assertIsNone(config.parallel_config.numa_bind_nodes)
         self.assertEqual(self.calls, [])
+        self.assertIn("decision=skip source=generic generic_attempted=true fallback=none", "\n".join(captured.output))
         self.assertIn("launching without additional binding", "\n".join(captured.output))
 
     def test_auto_failure_preserves_explicit_cpu_policy_through_native_context(self) -> None:
@@ -679,11 +733,16 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.numa_utils.configure_subprocess(config, 0):
-                pass
+            with self.assertLogs(vllm_plugin.logger, level="WARNING") as captured:
+                with self.numa_utils.configure_subprocess(config, 0):
+                    pass
 
         self.assertEqual(self.calls, [(config, 0, None, "worker")])
         self.assertEqual(config.parallel_config.numa_bind_cpus, ["4-7"])
+        self.assertIn(
+            "decision=fallback source=generic generic_attempted=true fallback=framework_cpu",
+            "\n".join(captured.output),
+        )
 
     def test_visibility_change_skips_commit_in_auto_mode(self) -> None:
         config = types.SimpleNamespace(

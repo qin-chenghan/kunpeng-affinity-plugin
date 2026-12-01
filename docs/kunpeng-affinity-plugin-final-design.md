@@ -164,20 +164,20 @@ The decision order is explicit user configuration, framework-native discovery, a
 
 ## 4.1 功能规格
 
-| 编号 | 功能 | 规格要求 |
-|---|---|---|
-| F-01 | 框架接入 | 通过目标框架提供的插件入口加载，不修改框架源码。 |
-| F-02 | 可见设备语义 | 按框架当前进程的逻辑设备可见性构造有序设备批次，不使用整机物理枚举顺序替代逻辑顺序。 |
-| F-03 | 设备映射 | 将每个可见逻辑 GPU 映射为唯一、规范化且可验证的 PCIe Endpoint BDF。 |
-| F-04 | Provider 扩展 | 通过独立 Provider 边界接入不同 GPU Runtime，新增 Provider 不修改通用拓扑分析器。 |
-| F-05 | PCIe 分析 | 从 Endpoint BDF 开始读取并遍历 Linux sysfs 中的真实 PCIe 父设备链。 |
-| F-06 | NUMA 解析 | 优先使用 Endpoint NUMA 证据，并结合祖先设备属性进行一致性校验；无法得到唯一可靠结果时失败关闭。 |
-| F-07 | CPU 集合 | 计算 `NUMA node CPUs ∩ online CPUs ∩ current process allowed CPUs`，不得扩大进程允许范围。 |
-| F-08 | 决策优先级 | 遵循显式配置、框架原生结果、插件通用结果的优先级。 |
-| F-09 | 批量提交 | 多卡结果必须全部可提交后一次性写入；任何设备失败都不得提交部分列表。 |
-| F-10 | 框架执行复用 | 将结果交给框架现有的 NUMA/CPU 绑定执行路径，不在插件中重复实现绑定器。 |
-| F-11 | 模式控制 | `off` 不安装或执行插件 Hook；`auto` 对可恢复的发现失败保持框架启动；`strict` 将发现失败报告为错误。 |
-| F-12 | 诊断能力 | 提供只读拓扑和 Provider 诊断信息，包括设备身份、BDF、NUMA 证据、CPU 交集和失败原因。 |
+| 功能 | 规格要求 |
+|---|---|
+| 框架接入 | 通过目标框架提供的插件入口加载，不修改框架源码。 |
+| 可见设备语义 | 按框架当前进程的逻辑设备可见性构造有序设备批次，不使用整机物理枚举顺序替代逻辑顺序。 |
+| 设备映射 | 将每个可见逻辑 GPU 映射为唯一、规范化且可验证的 PCIe Endpoint BDF。 |
+| Provider 扩展 | 通过独立 Provider 边界接入不同 GPU Runtime，新增 Provider 不修改通用拓扑分析器。 |
+| PCIe 分析 | 从 Endpoint BDF 开始读取并遍历 Linux sysfs 中的真实 PCIe 父设备链。 |
+| NUMA 解析 | 优先使用 Endpoint NUMA 证据，并结合祖先设备属性进行一致性校验；无法得到唯一可靠结果时失败关闭。 |
+| CPU 集合 | 计算 `NUMA node CPUs ∩ online CPUs ∩ current process allowed CPUs`，不得扩大进程允许范围。 |
+| 决策优先级 | 遵循显式配置、框架原生结果、插件通用结果的优先级。 |
+| 批量提交 | 多卡结果必须全部可提交后一次性写入；任何设备失败都不得提交部分列表。 |
+| 框架执行复用 | 将结果交给框架现有的 NUMA/CPU 绑定执行路径，不在插件中重复实现绑定器。 |
+| 模式控制 | `off` 不安装或执行插件 Hook；`auto` 对可恢复的发现失败保持框架启动；`strict` 将发现失败报告为错误。 |
+| 诊断能力 | 提供只读拓扑和 Provider 诊断信息，包括设备身份、BDF、NUMA 证据、CPU 交集和失败原因。 |
 
 ## 4.2 配置规格
 

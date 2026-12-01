@@ -158,6 +158,12 @@ def _around_numa_query(original: Any, server_args: Any, gpu_id: int, *, mode: Pl
     """Keep explicit/native SGLang results and add only a fallback."""
     # Preserve an explicit node list and SGLang's own disabled behavior.
     if getattr(server_args, "numa_node", None) is not None:
+        logger.warning(
+            "[kunpeng-affinity] decision=delegate source=explicit "
+            "generic_attempted=false gpu=%s node=%s",
+            gpu_id,
+            getattr(server_args, "numa_node"),
+        )
         return original(server_args, gpu_id)
     if not _env_bool("SGLANG_AUTO_NUMA_BIND"):
         return original(server_args, gpu_id)
@@ -166,8 +172,20 @@ def _around_numa_query(original: Any, server_args: Any, gpu_id: int, *, mode: Pl
     native_value = original(server_args, gpu_id)
     native = _classify_native_node(native_value, provider)
     if native.status is NativeStatus.VALID:
+        logger.warning(
+            "[kunpeng-affinity] decision=delegate source=native "
+            "generic_attempted=false gpu=%s node=%s",
+            gpu_id,
+            native.nodes[0],
+        )
         return native.nodes[0]
     if native.status is NativeStatus.INVALID:
+        logger.error(
+            "[kunpeng-affinity] decision=fail source=native "
+            "generic_attempted=false fallback=none gpu=%s code=%s",
+            gpu_id,
+            native.failure_code or "NATIVE_RESULT_INVALID",
+        )
         raise NativeContractError(
             "SGLang native NUMA query violates its return contract",
             code=native.failure_code or "NATIVE_RESULT_INVALID",
@@ -181,10 +199,19 @@ def _around_numa_query(original: Any, server_args: Any, gpu_id: int, *, mode: Pl
     if unsupported is not None:
         error = DeviceMappingError(unsupported, code="CALL_SITE_UNSUPPORTED")
         if mode is PluginMode.STRICT:
+            logger.error(
+                "[kunpeng-affinity] decision=fail source=generic "
+                "generic_attempted=false fallback=none gpu=%s code=%s: %s",
+                gpu_id,
+                error.code,
+                error,
+            )
             raise error
         logger.warning(
-            "[kunpeng-affinity] SGLang generic NUMA fallback skipped for GPU %s: %s",
+            "[kunpeng-affinity] decision=skip source=generic "
+            "generic_attempted=false fallback=framework_native gpu=%s code=%s: %s",
             gpu_id,
+            error.code,
             error,
         )
         return None
@@ -194,10 +221,19 @@ def _around_numa_query(original: Any, server_args: Any, gpu_id: int, *, mode: Pl
         node = _generic_node(gpu_id, provider)
     except DeviceMappingError as exc:
         if mode is PluginMode.STRICT:
+            logger.error(
+                "[kunpeng-affinity] decision=fail source=generic "
+                "generic_attempted=true fallback=none gpu=%s code=%s: %s",
+                gpu_id,
+                exc.code,
+                exc,
+            )
             raise
         logger.warning(
-            "[kunpeng-affinity] SGLang generic NUMA fallback skipped for GPU %s: %s",
+            "[kunpeng-affinity] decision=fallback source=generic "
+            "generic_attempted=true fallback=framework_native gpu=%s code=%s: %s",
             gpu_id,
+            exc.code,
             exc,
         )
         return None

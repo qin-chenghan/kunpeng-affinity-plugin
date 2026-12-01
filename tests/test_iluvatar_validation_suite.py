@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RUNNER = REPO_ROOT / "validation" / "iluvatar" / "run.sh"
-CONFIG = REPO_ROOT / "validation" / "iluvatar" / "config.env.example"
+RUNNER = REPO_ROOT / "validation" / "vllm-iluvatar" / "run.sh"
+CONFIG = REPO_ROOT / "validation" / "vllm-iluvatar" / "config.env.example"
 
 
 class IluvatarValidationSuiteTest(unittest.TestCase):
@@ -29,7 +29,7 @@ class IluvatarValidationSuiteTest(unittest.TestCase):
         self.assertIn("Result directory: /tmp/kunpeng-affinity-validation-", output)
         self.assertIn("Iluvatar Provider all devices", output)
         self.assertIn("Editable install and entry points SKIP", output)
-        self.assertIn("vLLM forced-generic dummy spawn  SKIP", output)
+        self.assertIn("vLLM generic real runtime        SKIP", output)
 
     def test_enabled_config_selects_the_complete_validation_suite(self) -> None:
         config_text = CONFIG.read_text(encoding="utf-8").replace(
@@ -42,8 +42,8 @@ class IluvatarValidationSuiteTest(unittest.TestCase):
             output = self._dry_run(config)
 
         self.assertIn("Editable install and entry points DRY-RUN", output)
-        self.assertIn("vLLM forced-generic dummy spawn  DRY-RUN", output)
-        self.assertIn("vLLM automatic fallback dummy spawn DRY-RUN", output)
+        self.assertIn("vLLM generic real runtime        DRY-RUN", output)
+        self.assertIn("vLLM real native-to-generic fallback DRY-RUN", output)
 
     def test_relative_result_directory_is_resolved_from_repository_root(self) -> None:
         with tempfile.TemporaryDirectory(dir=REPO_ROOT) as directory:
@@ -80,7 +80,7 @@ fi
 if [[ "${1:-}" == "-" ]]; then
   cat >/dev/null
   echo 'python_executable=fake'
-  echo 'python_version=3.12.0'
+  echo 'python_version=3.11.0'
   echo 'vllm_version=0.23.0+corex.5.0.0'
   echo 'vllm_location=/fake'
   exit 0
@@ -102,13 +102,16 @@ exit 0
                         f"IXSMI_BIN={fake_ixsmi}",
                         f"SYSFS_ROOT={sysfs}",
                         f"RESULT_DIR={result_dir}",
-                        "RUN_UNIT_TESTS=0",
                         "RUN_TOPOLOGY_PROBE=0",
                         "RUN_PROVIDER_PROBE=0",
                         "RUN_REORDER_PROBE=1",
                         "RUN_SOURCE_INSTALL=0",
-                        "RUN_FORCED_GENERIC_SPAWN=0",
-                        "RUN_AUTO_FALLBACK_SPAWN=0",
+                        "RUN_EXPLICIT_PRIORITY=0",
+                        "RUN_NATIVE_PRIORITY=0",
+                        "RUN_GENERIC_RUNTIME=0",
+                        "RUN_AUTO_FALLBACK_RUNTIME=0",
+                        "RUN_REAL_SERVICE=0",
+                        "RUN_PERFORMANCE=0",
                         "ENABLE_ENVIRONMENT_CHANGES=0",
                     )
                 )

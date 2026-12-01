@@ -6,11 +6,12 @@ import csv
 import io
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import Any
 
 from kunpeng_affinity.core.errors import DeviceMappingError
-from kunpeng_affinity.core.models import DeviceContext, DeviceMapping, ProbeResult
+from kunpeng_affinity.core.models import DeviceContext, DeviceMapping
+from kunpeng_affinity.providers.base import CachedDeviceMapper
 from kunpeng_affinity.topology.analyzer import normalize_bdf
 
 _UUID_RE = re.compile(
@@ -100,7 +101,7 @@ def _physical_index(values: list[str], uuid_index: int, bdf_index: int) -> int:
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 
-class IluvatarRuntimeProvider:
+class IluvatarRuntimeProvider(CachedDeviceMapper):
     """Resolve vLLM logical devices through UUID and the Iluvatar utility.
 
     vLLM supplies the current process's logical-device UUID, which follows
@@ -120,33 +121,11 @@ class IluvatarRuntimeProvider:
         timeout: float = 10.0,
         command_runner: CommandRunner | None = None,
     ) -> None:
+        super().__init__()
         self.platform = platform
         self.ixsmi = ixsmi
         self.timeout = timeout
         self._command_runner = command_runner or subprocess.run
-        self._probe_cache: tuple[tuple[DeviceContext, ...], tuple[DeviceMapping, ...]] | None = None
-
-    def probe(self, contexts: Sequence[DeviceContext]) -> ProbeResult:
-        ordered_contexts = tuple(contexts)
-        try:
-            mappings = self._map_all(ordered_contexts)
-        except DeviceMappingError as exc:
-            self._probe_cache = None
-            return ProbeResult(
-                provider=self.name,
-                supported=False,
-                reason=str(exc),
-            )
-        self._probe_cache = (ordered_contexts, mappings)
-        return ProbeResult(provider=self.name, supported=True)
-
-    def map_all(self, contexts: Sequence[DeviceContext]) -> tuple[DeviceMapping, ...]:
-        ordered_contexts = tuple(contexts)
-        cached = self._probe_cache
-        self._probe_cache = None
-        if cached is not None and cached[0] == ordered_contexts:
-            return cached[1]
-        return self._map_all(ordered_contexts)
 
     def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
         # Query the host-wide inventory once, then join each visible device by UUID.

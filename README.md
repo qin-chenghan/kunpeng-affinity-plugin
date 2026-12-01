@@ -142,7 +142,7 @@ version is listed; upstream post/dev releases are not implicitly accepted.
 The 0.25.1 baseline is included for Ascend deployment compatibility and still
 requires the target environment's end-to-end validation before production use.
 The 0.26.0 baseline has additionally passed forced-generic and
-automatic-fallback single-device dummy spawn diagnostics.
+automatic-fallback short-lived subprocess diagnostics.
 
 ## SGLang plugin behavior
 
@@ -209,28 +209,29 @@ or a formal performance result. See
 ## One-command Iluvatar validation
 
 The staged target-environment checks are consolidated under
-`validation/iluvatar/`. The committed `config.env.example` provides safe
+`validation/vllm-iluvatar/`. The committed `config.env.example` provides safe
 read-only defaults. For complete validation in a dedicated container, copy it
 once to the Git-ignored `config.env` and change the environment-change gate:
 
 ```bash
-cp validation/iluvatar/config.env.example validation/iluvatar/config.env
+cp validation/vllm-iluvatar/config.env.example validation/vllm-iluvatar/config.env
 sed -i 's/ENABLE_ENVIRONMENT_CHANGES=0/ENABLE_ENVIRONMENT_CHANGES=1/' \
-  validation/iluvatar/config.env
+  validation/vllm-iluvatar/config.env
 ```
 
 Then run:
 
 ```bash
-./validation/iluvatar/run.sh
+./validation/vllm-iluvatar/run.sh
 ```
 
 Without a local file, the runner uses the template and performs only the
 read-only source, topology and Runtime Provider checks. Setting
 `ENABLE_ENVIRONMENT_CHANGES=1` additionally enables editable installation,
-entry-point verification and the two vLLM dummy-spawn binding checks. Every
+entry-point verification, vLLM runtime binding checks, optional real model
+service startup, and optional off/on performance comparison. Every
 stage has its own log and the suite stops at the first failed gate. See
-`validation/iluvatar/README.md` for the stage order and safety boundary.
+`validation/vllm-iluvatar/README.md` for the stage order and safety boundary.
 
 ## Runtime dependencies and environment checks
 
@@ -486,7 +487,7 @@ semantics. `StaticMappingProvider` is a configuration/test implementation.
 framework context or a device path; a target GPU runtime provider is still
 needed when the framework does not expose either fact.
 
-## vLLM spawn diagnostics
+## vLLM development subprocess diagnostics
 
 After editable source installation in an isolated vLLM environment with
 `numactl`, run:
@@ -503,9 +504,9 @@ PYTHON_BIN=/path/to/vllm/python ./scripts/verify-vllm-generic-spawn.sh
 
 The script loads the real vLLM plugin entry point, makes the native GPU NUMA
 query fail if called, resolves BDF and topology through the generic path,
-launches a dummy multiprocessing child through vLLM's real numactl wrapper,
-and compares the child's `Cpus_allowed_list` with the expected NUMA CPUs. It
-does not start the vLLM engine, load a model, or run GPU computation. See
+launches a short-lived multiprocessing child through vLLM's real numactl
+wrapper, and compares the child's `Cpus_allowed_list` with the expected NUMA
+CPUs. It does not start the vLLM engine, load a model, or run GPU computation. See
 `docs/vllm-generic-spawn-demo.md` for the exact boundary.
 
 To exercise the normal `native -> generic` decision, make the controlled native

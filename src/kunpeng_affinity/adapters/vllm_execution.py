@@ -93,6 +93,13 @@ def automatic_affinity_context(
             dp_local_rank=call.dp_local_rank,
         )
         if resolution.source == "native":
+            logger.warning(
+                "[kunpeng-affinity] decision=delegate source=native "
+                "generic_attempted=false process_kind=%s local_rank=%s nodes=%s",
+                call.process_kind,
+                call.local_rank,
+                list(resolution.nodes),
+            )
             with current(*call.args, **call.kwargs):
                 yield
             return
@@ -105,16 +112,31 @@ def automatic_affinity_context(
         )
     except AffinityDiscoveryError as exc:
         if force_generic or mode is PluginMode.STRICT:
+            logger.error(
+                "[kunpeng-affinity] decision=fail source=generic "
+                "generic_attempted=true fallback=none code=%s process_kind=%s local_rank=%s: %s",
+                exc.code,
+                call.process_kind,
+                call.local_rank,
+                exc,
+            )
             raise strict_failure(exc) from exc
-        logger.warning(
-            "[kunpeng-affinity] automatic affinity skipped code=%s: %s; launching without additional binding",
-            exc.code,
-            exc,
-        )
         if getattr(call.parallel_config, "numa_bind_cpus", None) is not None:
+            logger.warning(
+                "[kunpeng-affinity] decision=fallback source=generic "
+                "generic_attempted=true fallback=framework_cpu code=%s: %s",
+                exc.code,
+                exc,
+            )
             with current(*call.args, **call.kwargs):
                 yield
             return
+        logger.warning(
+            "[kunpeng-affinity] decision=skip source=generic "
+            "generic_attempted=true fallback=none code=%s: %s; launching without additional binding",
+            exc.code,
+            exc,
+        )
         yield
         return
 

@@ -27,6 +27,28 @@ from kunpeng_affinity.core.models import (
 from kunpeng_affinity.providers.base import DeviceMapper
 from kunpeng_affinity.topology.analyzer import analyze_bdf, normalize_bdf
 
+_PROVIDER_FAILURE_STATUS = {
+    "PROVIDER_NOT_FOUND": BatchStatus.UNSUPPORTED_PROVIDER,
+    "PROVIDER_AMBIGUOUS": BatchStatus.AMBIGUOUS_PROVIDER,
+    "PROVIDER_PROBE_FAILED": BatchStatus.PROVIDER_PROBE_FAILED,
+}
+
+
+def _failed_batch(
+    count: int,
+    status: BatchStatus,
+    summary: str,
+    fingerprint: str | None = None,
+) -> BatchAffinityResult:
+    return BatchAffinityResult(
+        ordered_results=(),
+        expected_device_count=count,
+        visibility_fingerprint=fingerprint,
+        committable=False,
+        status=status,
+        failure_summary=(summary,),
+    )
+
 
 class GenericAffinityProvider:
     """Resolve an ordered device batch without executing any binding."""
@@ -70,49 +92,40 @@ class GenericAffinityProvider:
             context.visibility_fingerprint for context in ordered_contexts if context.visibility_fingerprint is not None
         }
         if len(fingerprints) > 1:
-            return BatchAffinityResult(
-                ordered_results=(),
-                expected_device_count=len(ordered_contexts),
-                visibility_fingerprint=None,
-                committable=False,
-                status=BatchStatus.MAPPING_FAILED,
-                failure_summary=("VISIBILITY_CHANGED: contexts contain multiple visibility fingerprints",),
+            return _failed_batch(
+                len(ordered_contexts),
+                BatchStatus.MAPPING_FAILED,
+                "VISIBILITY_CHANGED: contexts contain multiple visibility fingerprints",
             )
+        fingerprint = next(iter(fingerprints), None)
         try:
             mapper = self.mapper
             if mapper is None:
                 try:
                     mapper = self.registry.select(ordered_contexts, requested=self.requested_provider)
                 except ProviderSelectionError as exc:
-                    status_by_code = {
-                        "PROVIDER_NOT_FOUND": BatchStatus.UNSUPPORTED_PROVIDER,
-                        "PROVIDER_AMBIGUOUS": BatchStatus.AMBIGUOUS_PROVIDER,
-                        "PROVIDER_PROBE_FAILED": BatchStatus.PROVIDER_PROBE_FAILED,
-                    }
-                    status = status_by_code.get(exc.code, BatchStatus.PROVIDER_PROBE_FAILED)
-                    return BatchAffinityResult(
-                        ordered_results=(),
-                        expected_device_count=len(ordered_contexts),
-                        visibility_fingerprint=next(iter(fingerprints), None),
-                        committable=False,
-                        status=status,
-                        failure_summary=(f"{exc.code}: {exc}",),
+                    return _failed_batch(
+                        len(ordered_contexts),
+                        _PROVIDER_FAILURE_STATUS.get(
+                            exc.code, BatchStatus.PROVIDER_PROBE_FAILED
+                        ),
+                        f"{exc.code}: {exc}",
+                        fingerprint,
                     )
             assert mapper is not None
             # Obtain and validate one ordered mapping before touching sysfs.
-            mappings, fingerprint = self.mapping_snapshot(ordered_contexts, mapper=mapper)
+            mappings, mapping_digest = self.mapping_snapshot(
+                ordered_contexts, mapper=mapper
+            )
         except AffinityDiscoveryError as exc:
-            return BatchAffinityResult(
-                ordered_results=(),
-                expected_device_count=len(ordered_contexts),
-                visibility_fingerprint=next(iter(fingerprints), None),
-                committable=False,
-                status=BatchStatus.MAPPING_FAILED,
-                failure_summary=(f"{exc.code}: {exc}",),
+            return _failed_batch(
+                len(ordered_contexts),
+                BatchStatus.MAPPING_FAILED,
+                f"{exc.code}: {exc}",
+                fingerprint,
             )
 
-        expected_fingerprint = next(iter(fingerprints), None)
-        result_fingerprint = expected_fingerprint or fingerprint
+        result_fingerprint = fingerprint or mapping_digest
         snapshot_json: str | None = None
 
         resolutions: list[DeviceResolution] = []

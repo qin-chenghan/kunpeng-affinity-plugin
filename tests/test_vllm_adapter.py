@@ -327,6 +327,32 @@ class VllmGenericAdapterTest(unittest.TestCase):
             NativeStatus.FALLBACK_ALLOWED,
         )
 
+    def test_complete_native_result_never_enters_generic_pipeline(self) -> None:
+        class FourDevicePlatform:
+            @classmethod
+            def device_count(cls):
+                return 4
+
+        query = types.SimpleNamespace(get_auto_numa_nodes=lambda: [1, 1, 3, 3])
+
+        def poison(*args, **kwargs):
+            raise AssertionError("lower-priority generic path entered")
+
+        from kunpeng_affinity.adapters.vllm_resolution import resolve_automatic_nodes
+
+        resolution = resolve_automatic_nodes(
+            query,
+            FourDevicePlatform,
+            force_generic=False,
+            native_classifier=classify_vllm_native_result,
+            registry_factory=poison,
+            generic_resolution=poison,
+        )
+
+        self.assertEqual(resolution.source, "native")
+        self.assertEqual(resolution.nodes, (1, 1, 3, 3))
+        self.assertIsNone(resolution.registry)
+
     def test_generic_eligibility_uses_vendor_neutral_gates(self) -> None:
         numa_utils = types.SimpleNamespace(_can_set_mempolicy=lambda: True)
         with patch(

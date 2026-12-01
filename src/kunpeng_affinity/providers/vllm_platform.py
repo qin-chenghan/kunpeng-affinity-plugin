@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from kunpeng_affinity.core.errors import DeviceMappingError
-from kunpeng_affinity.core.models import DeviceContext, DeviceMapping, ProbeResult
+from kunpeng_affinity.core.models import DeviceContext, DeviceMapping
+from kunpeng_affinity.providers.base import CachedDeviceMapper
 from kunpeng_affinity.topology.analyzer import normalize_bdf
 
 
-class VllmPlatformProvider:
+class VllmPlatformProvider(CachedDeviceMapper):
     """Use vLLM's platform identity APIs without importing vLLM in core code.
 
     vLLM 0.23 platforms expose ``get_all_gpu_pci_bus_ids`` for physical GPU
@@ -23,30 +24,8 @@ class VllmPlatformProvider:
     supports_shared_bdf = False
 
     def __init__(self, platform: Any) -> None:
+        super().__init__()
         self.platform = platform
-        self._probe_cache: tuple[tuple[DeviceContext, ...], tuple[DeviceMapping, ...]] | None = None
-
-    def probe(self, contexts: Sequence[DeviceContext]) -> ProbeResult:
-        ordered_contexts = tuple(contexts)
-        try:
-            mappings = self._map_all(ordered_contexts)
-        except DeviceMappingError as exc:
-            self._probe_cache = None
-            return ProbeResult(
-                provider=self.name,
-                supported=False,
-                reason=str(exc),
-            )
-        self._probe_cache = (ordered_contexts, mappings)
-        return ProbeResult(provider=self.name, supported=True)
-
-    def map_all(self, contexts: Sequence[DeviceContext]) -> tuple[DeviceMapping, ...]:
-        ordered_contexts = tuple(contexts)
-        cached = self._probe_cache
-        self._probe_cache = None
-        if cached is not None and cached[0] == ordered_contexts:
-            return cached[1]
-        return self._map_all(ordered_contexts)
 
     def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
         bus_ids = self._bus_ids()
