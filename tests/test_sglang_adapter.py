@@ -473,6 +473,20 @@ class SglangHookDecisionTest(unittest.TestCase):
 
         self.assertIn("Hook not registered", "\n".join(captured.output))
 
+    def test_observed_non_baseline_build_is_not_registered(self) -> None:
+        with (
+            patch("kunpeng_affinity.sglang_plugin.load_plugin_mode", return_value=PluginMode.AUTO),
+            patch("kunpeng_affinity.sglang_plugin.load_plugin_config", return_value=PluginConfig()),
+            patch(
+                "kunpeng_affinity.sglang_plugin._sglang_version",
+                return_value="0.5.17.dev386+gc5bd3d7dc",
+            ),
+            self.assertLogs("kunpeng_affinity.sglang_plugin", level="WARNING") as captured,
+        ):
+            register()
+
+        self.assertIn("Hook not registered", "\n".join(captured.output))
+
     def test_unvalidated_sglang_version_fails_in_strict_mode(self) -> None:
         with (
             patch("kunpeng_affinity.sglang_plugin.load_plugin_mode", return_value=PluginMode.STRICT),

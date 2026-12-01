@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 _HOOK_MARKER = "__kunpeng_affinity_sglang_hook__"
 _HOOK_TARGET = "sglang.srt.utils.numa_utils.get_numa_node_if_available"
 _REQUIRED_HOOK_PARAMETERS = {"server_args", "gpu_id"}
-_SUPPORTED_SGLANG_VERSIONS = frozenset({"0.5.17.dev386+gc5bd3d7dc", "0.5.18"})
+_SUPPORTED_SGLANG_VERSION = "0.5.18"
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
@@ -278,10 +278,10 @@ def register() -> None:
             code="PROVIDER_NOT_FOUND",
         )
     detected_version = _sglang_version()
-    if detected_version not in _SUPPORTED_SGLANG_VERSIONS:
+    if detected_version != _SUPPORTED_SGLANG_VERSION:
         message = (
-            f"unsupported SGLang version {detected_version}; validated versions are "
-            f"{sorted(_SUPPORTED_SGLANG_VERSIONS)}"
+            f"unsupported SGLang version {detected_version}; validated version is "
+            f"{_SUPPORTED_SGLANG_VERSION}"
         )
         if mode is PluginMode.STRICT:
             raise AffinityIntegrationError(

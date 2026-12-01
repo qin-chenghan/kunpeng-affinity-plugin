@@ -39,11 +39,8 @@ _REQUIRED_PARAMETERS = {
     "process_kind",
 }
 _TARGET_VERSION = "0.23.0"
-_COMPATIBILITY_VERSION = "0.25.1"
-_AUXILIARY_DEMO_VERSION = "0.26.0"
 _FORCE_GENERIC_ENV = "KUNPENG_AFFINITY_VLLM_FORCE_GENERIC"
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-_SUPPORTED_BASE_VERSIONS = frozenset({_TARGET_VERSION, _COMPATIBILITY_VERSION, _AUXILIARY_DEMO_VERSION})
 _PLUGIN_HANDLER_MARKER = "__kunpeng_affinity_handler__"
 
 
@@ -69,24 +66,22 @@ def _vllm_version() -> str:
 
 
 def _is_supported_vllm_version(detected_version: str) -> bool:
-    """Accept validated upstream versions and vendor-local builds of them."""
-    if detected_version in _SUPPORTED_BASE_VERSIONS:
+    """Accept the validated upstream version and vendor-local builds of it."""
+    if detected_version == _TARGET_VERSION:
         return True
     try:
         from packaging.version import InvalidVersion, Version
     except ImportError:
         # Source-only checks may intentionally run without installing package
         # dependencies. Keep the fallback limited to the local-version form.
-        return any(
-            detected_version.startswith(f"{base}+") and bool(detected_version.removeprefix(f"{base}+"))
-            for base in _SUPPORTED_BASE_VERSIONS
-        )
+        prefix = f"{_TARGET_VERSION}+"
+        return detected_version.startswith(prefix) and bool(detected_version.removeprefix(prefix))
     try:
         parsed = Version(detected_version)
     except InvalidVersion:
         return False
     return (
-        parsed.base_version in _SUPPORTED_BASE_VERSIONS
+        parsed.base_version == _TARGET_VERSION
         and parsed.local is not None
         and parsed.pre is None
         and parsed.post is None
@@ -155,15 +150,14 @@ def install(*, mode: PluginMode | None = None) -> None:
         if mode is PluginMode.STRICT:
             raise AffinityIntegrationError(
                 f"unsupported vLLM version {detected_version}; validated base "
-                f"versions are {sorted(_SUPPORTED_BASE_VERSIONS)}",
+                f"version is {_TARGET_VERSION}",
                 code="FRAMEWORK_VERSION_UNSUPPORTED",
             )
         logger.warning(
-            "[kunpeng-affinity] unvalidated vLLM version=%s; validated bases=%s, "
-            "auxiliary-demo=%s; plugin Hook not installed",
+            "[kunpeng-affinity] unvalidated vLLM version=%s; validated base=%s; "
+            "plugin Hook not installed",
             detected_version,
             _TARGET_VERSION,
-            _AUXILIARY_DEMO_VERSION,
         )
         return
 

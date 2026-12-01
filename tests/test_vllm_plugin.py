@@ -271,20 +271,19 @@ class VllmPluginTest(unittest.TestCase):
             )
         )
 
-    def test_vllm_0251_vendor_local_version_installs_hook(self) -> None:
-        with patch.object(
-            vllm_plugin,
-            "_vllm_version",
-            return_value="0.25.1+ascend.8.0",
+    def test_unvalidated_upstream_base_is_not_installed(self) -> None:
+        original = self.numa_utils.configure_subprocess
+        with (
+            patch.object(
+                vllm_plugin,
+                "_vllm_version",
+                return_value="0.25.1+ascend.8.0",
+            ),
+            self.assertLogs(vllm_plugin.logger, level="WARNING"),
         ):
             vllm_plugin.install()
 
-        self.assertTrue(
-            hasattr(
-                self.numa_utils.configure_subprocess,
-                "__kunpeng_affinity_original__",
-            )
-        )
+        self.assertIs(self.numa_utils.configure_subprocess, original)
 
     def test_register_is_idempotent(self) -> None:
         with patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"):
