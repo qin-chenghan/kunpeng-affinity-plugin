@@ -16,6 +16,7 @@ from kunpeng_affinity.adapters.vllm_contract import (
     require_transaction,
 )
 from kunpeng_affinity.adapters.vllm_marker import read_committed_vllm_marker
+from kunpeng_affinity.core.identity import physical_device_id_payload
 
 
 def _consumed_indices(
@@ -107,14 +108,7 @@ def validate_inherited_vllm_transaction(
             allowed_cpus=allowed_cpus,
             sysfs_root=sysfs_root,
         )
-        physical_id = (
-            None
-            if current.mapping.physical_device_id is None
-            else {
-                "type": type(current.mapping.physical_device_id).__name__,
-                "value": str(current.mapping.physical_device_id),
-            }
-        )
+        physical_id = physical_device_id_payload(current.mapping.physical_device_id)
         require_transaction(
             expected_mapping.get("logical_device_id") == index
             and expected_mapping.get("pci_bdf") == current.mapping.pci_bdf

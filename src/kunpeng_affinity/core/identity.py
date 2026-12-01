@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from kunpeng_affinity.core.models import DeviceMapping, DeviceResolution
 
 
-def _physical_device_id_payload(value: object) -> dict[str, str] | None:
+def physical_device_id_payload(value: object) -> dict[str, str] | None:
     # Runtime IDs differ across frameworks, so record type and text form.
     if value is None:
         return None
@@ -22,7 +22,7 @@ def mapping_fingerprint(mappings: Sequence[DeviceMapping]) -> str:
         {
             "logical_device_id": mapping.logical_device_id,
             "pci_bdf": mapping.pci_bdf,
-            "physical_device_id": _physical_device_id_payload(mapping.physical_device_id),
+            "physical_device_id": physical_device_id_payload(mapping.physical_device_id),
             "instance_id": mapping.instance_id,
         }
         for mapping in mappings
@@ -66,7 +66,7 @@ def affinity_snapshot_json(
                 "pci_bdf": mapping.pci_bdf,
                 "source": mapping.source,
                 "evidence": list(mapping.evidence),
-                "physical_device_id": _physical_device_id_payload(mapping.physical_device_id),
+                "physical_device_id": physical_device_id_payload(mapping.physical_device_id),
                 "instance_id": mapping.instance_id,
             }
             for mapping in mappings

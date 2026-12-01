@@ -86,14 +86,14 @@ class VllmAffinityAdapter:
                 self.transaction_releaser(call.parallel_config)
             else:
                 marker = getattr(call.parallel_config, TRANSACTION_MARKER)
-                written = marker.get("written", {}) if isinstance(marker, dict) else {}
+                written = marker.get("written_nodes") if isinstance(marker, dict) else None
                 self.logger.warning(
                     "[kunpeng-affinity] decision=delegate source=generic "
                     "generic_attempted=false transaction=reused process_kind=%s "
                     "local_rank=%s nodes=%s",
                     call.process_kind,
                     call.local_rank,
-                    written.get("numa_bind_nodes"),
+                    written,
                 )
             with self.current(*args, **kwargs):
                 yield
