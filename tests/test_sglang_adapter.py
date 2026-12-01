@@ -462,25 +462,47 @@ class SglangHookDecisionTest(unittest.TestCase):
         ):
             register()
 
-    def test_unvalidated_sglang_version_is_not_registered_in_auto_mode(self) -> None:
-        with (
-            patch("kunpeng_affinity.sglang_plugin.load_plugin_mode", return_value=PluginMode.AUTO),
-            patch("kunpeng_affinity.sglang_plugin.load_plugin_config", return_value=PluginConfig()),
-            patch("kunpeng_affinity.sglang_plugin._sglang_version", return_value="9.9.9"),
-            self.assertLogs("kunpeng_affinity.sglang_plugin", level="WARNING") as captured,
-        ):
-            register()
+    def test_version_string_does_not_gate_hook_registration(self) -> None:
+        hook_registry = MagicMock()
+        plugins = types.ModuleType("sglang.srt.plugins")
+        plugins.HookRegistry = hook_registry
+        hook_registry_module = types.ModuleType("sglang.srt.plugins.hook_registry")
+        hook_registry_module.HookType = types.SimpleNamespace(AROUND="around")
+        utils = types.ModuleType("sglang.srt.utils")
+        utils.numa_utils = types.SimpleNamespace(
+            get_numa_node_if_available=lambda server_args, gpu_id: None
+        )
+        try:
+            with (
+                patch.dict(
+                    sys.modules,
+                    {
+                        "sglang": types.ModuleType("sglang"),
+                        "sglang.srt": types.ModuleType("sglang.srt"),
+                        "sglang.srt.plugins": plugins,
+                        "sglang.srt.plugins.hook_registry": hook_registry_module,
+                        "sglang.srt.utils": utils,
+                    },
+                ),
+                patch(
+                    "kunpeng_affinity.sglang_plugin.load_plugin_mode",
+                    return_value=PluginMode.STRICT,
+                ),
+                patch(
+                    "kunpeng_affinity.sglang_plugin.load_plugin_config",
+                    return_value=PluginConfig(),
+                ),
+                patch(
+                    "kunpeng_affinity.sglang_plugin._sglang_version",
+                    return_value="9.9.9",
+                ),
+            ):
+                register()
 
-        self.assertIn("Hook not registered", "\n".join(captured.output))
-
-    def test_unvalidated_sglang_version_fails_in_strict_mode(self) -> None:
-        with (
-            patch("kunpeng_affinity.sglang_plugin.load_plugin_mode", return_value=PluginMode.STRICT),
-            patch("kunpeng_affinity.sglang_plugin.load_plugin_config", return_value=PluginConfig()),
-            patch("kunpeng_affinity.sglang_plugin._sglang_version", return_value="9.9.9"),
-            self.assertRaisesRegex(AffinityIntegrationError, "unsupported SGLang version"),
-        ):
-            register()
+            hook_registry.register.assert_called_once()
+        finally:
+            if hasattr(register, "__kunpeng_affinity_sglang_hook__"):
+                delattr(register, "__kunpeng_affinity_sglang_hook__")
 
     def test_supported_version_and_signature_register_hook(self) -> None:
         hook_registry = MagicMock()

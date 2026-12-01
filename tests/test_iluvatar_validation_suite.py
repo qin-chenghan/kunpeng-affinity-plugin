@@ -9,6 +9,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = REPO_ROOT / "validation" / "vllm-iluvatar" / "run.sh"
 CONFIG = REPO_ROOT / "validation" / "vllm-iluvatar" / "config.env.example"
+SERVICE_RUNNER = REPO_ROOT / "validation" / "vllm-iluvatar" / "run_vllm_service.sh"
+RUNTIME_VERIFIER = REPO_ROOT / "validation" / "vllm-iluvatar" / "verify_vllm_runtime.py"
 
 
 class IluvatarValidationSuiteTest(unittest.TestCase):
@@ -30,6 +32,41 @@ class IluvatarValidationSuiteTest(unittest.TestCase):
         self.assertIn("Iluvatar Provider all devices", output)
         self.assertIn("Editable install and entry points SKIP", output)
         self.assertIn("vLLM generic real runtime        SKIP", output)
+
+    def test_real_service_accepts_native_or_generic_decision_evidence(self) -> None:
+        script = SERVICE_RUNNER.read_text(encoding="utf-8")
+
+        self.assertIn(
+            "decision=delegate source=native generic_attempted=false",
+            script,
+        )
+        self.assertIn(
+            "decision=commit source=generic generic_attempted=true",
+            script,
+        )
+        self.assertIn(
+            "decision=delegate source=generic generic_attempted=false transaction=reused",
+            script,
+        )
+        self.assertNotIn(
+            'grep -q "selected NUMA nodes=.*source=generic"',
+            script,
+        )
+
+    def test_real_service_saves_structured_process_evidence(self) -> None:
+        script = SERVICE_RUNNER.read_text(encoding="utf-8")
+
+        self.assertIn('"$mode_dir/processes.json"', script)
+        self.assertIn("numa_policy_counts", script)
+        self.assertIn('"$mode_dir/decision-evidence.txt"', script)
+
+    def test_acceptance_runtime_is_fixed_to_python311_and_vllm0230(self) -> None:
+        runner = RUNNER.read_text(encoding="utf-8")
+        verifier = RUNTIME_VERIFIER.read_text(encoding="utf-8")
+
+        for content in (runner, verifier):
+            self.assertIn("Python 3.11 is required", content)
+            self.assertIn("vLLM 0.23.0 is required", content)
 
     def test_enabled_config_selects_the_complete_validation_suite(self) -> None:
         config_text = CONFIG.read_text(encoding="utf-8").replace(

@@ -10,12 +10,12 @@ When a framework has no usable GPU-to-NUMA result, the plugin supplements the re
 
 ### 2.1 Inference Frameworks
 
-| Framework | Supported base versions | Notes |
+| Framework | Acceptance version | Notes |
 |---|---|---|
-| vLLM | `0.23.0`, `0.25.1`, `0.26.0` | Vendor-local suffixes of these base versions are accepted. Other versions are not implicitly compatible. |
-| SGLang | `0.5.18`, `0.5.17.dev386+gc5bd3d7dc` | Ordinary Engine subprocess path. Data Parallel and Ray paths are outside the current support scope. |
+| vLLM | `0.23.0` | vLLM with Iluvatar acceptance scenario. |
+| SGLang | `0.5.18` | SGLang with Ascend ordinary Engine subprocess acceptance scenario. Data Parallel and Ray paths are outside the current scope. |
 
-A version match only means that the plugin permits Hook installation. It does not prove every hardware, Runtime, and launch path. Complete the real-service verification in Section 8 before deployment.
+The plugin does not use the framework version string as a runtime allowlist. Other versions must verify the target function signature and complete the real-service verification in Section 8.
 
 ### 2.2 Device Mapping Providers
 

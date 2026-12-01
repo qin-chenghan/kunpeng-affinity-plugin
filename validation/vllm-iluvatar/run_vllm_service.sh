@@ -73,10 +73,18 @@ wait_for_server() {
 }
 
 capture_processes() {
-  local output="$1"
-  "$PYTHON_BIN" - "$server_pid" >"$output" <<'PY'
-import pathlib, subprocess, sys
+  local text_output="$1"
+  local json_output="$2"
+  "$PYTHON_BIN" - "$server_pid" "$text_output" "$json_output" <<'PY'
+import collections
+import json
+import pathlib
+import subprocess
+import sys
+
 root = int(sys.argv[1])
+text_output = pathlib.Path(sys.argv[2])
+json_output = pathlib.Path(sys.argv[3])
 rows = subprocess.check_output(["ps", "-e", "-o", "pid=,ppid=,comm=,args="], text=True).splitlines()
 parents = {}
 records = {}
@@ -95,18 +103,35 @@ while pending:
         continue
     selected.append(pid)
     pending.extend(parents.get(pid, ()))
+payload = []
 for pid in sorted(selected):
-    print(f"===== PID={pid} =====")
-    print(records.get(pid, "process record unavailable"))
+    record = records.get(pid, "process record unavailable")
+    item = {"pid": pid, "process_record": record}
     status = pathlib.Path(f"/proc/{pid}/status")
     if status.exists():
         for line in status.read_text(errors="replace").splitlines():
-            if line.startswith(("Cpus_allowed_list:", "Mems_allowed_list:")):
-                print(line)
+            key, separator, value = line.partition(":")
+            if separator and key in {"Name", "Cpus_allowed_list", "Mems_allowed_list"}:
+                item[key.lower()] = value.strip()
     numa_maps = pathlib.Path(f"/proc/{pid}/numa_maps")
+    policies = collections.Counter()
     if numa_maps.exists():
-        evidence = [line for line in numa_maps.read_text(errors="replace").splitlines() if any(x in line for x in (" bind:", " interleave:", " prefer:"))]
-        print("\n".join(evidence[:8]))
+        for line in numa_maps.read_text(errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) >= 2:
+                policies[fields[1]] += 1
+    item["numa_policy_counts"] = dict(sorted(policies.items()))
+    payload.append(item)
+
+json_output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+with text_output.open("w", encoding="utf-8") as stream:
+    for item in payload:
+        stream.write(f"===== PID={item['pid']} =====\n")
+        stream.write(f"{item['process_record']}\n")
+        stream.write(f"Name: {item.get('name', '<unavailable>')}\n")
+        stream.write(f"Cpus_allowed_list: {item.get('cpus_allowed_list', '<unavailable>')}\n")
+        stream.write(f"Mems_allowed_list: {item.get('mems_allowed_list', '<unavailable>')}\n")
+        stream.write(f"numa_policy_counts: {item['numa_policy_counts']}\n")
 PY
 }
 
@@ -213,11 +238,30 @@ run_service() {
     -X POST "http://${SERVICE_HOST}:${SERVICE_PORT}/v1/completions" \
     -d "{\"model\":\"$SERVED_MODEL\",\"prompt\":\"Explain NUMA affinity in one paragraph.\",\"temperature\":0,\"seed\":1,\"max_tokens\":64}" \
     >"$mode_dir/request.json"
-  capture_processes "$mode_dir/processes.txt"
+  capture_processes "$mode_dir/processes.txt" "$mode_dir/processes.json"
 
   if [[ "$mode" == on ]]; then
     grep -q "installed vLLM subprocess hook" "$mode_dir/server.log"
-    grep -q "selected NUMA nodes=.*source=generic" "$mode_dir/server.log"
+    if grep -q "decision=delegate source=native generic_attempted=false" "$mode_dir/server.log"; then
+      decision_source=native
+      if grep -q "decision=commit source=generic" "$mode_dir/server.log"; then
+        echo "native service path unexpectedly committed generic nodes" >&2
+        return 1
+      fi
+    elif grep -q "decision=commit source=generic generic_attempted=true" "$mode_dir/server.log"; then
+      decision_source=generic
+      grep -q "decision=delegate source=generic generic_attempted=false transaction=reused" \
+        "$mode_dir/server.log"
+    else
+      echo "on service has no accepted native or generic decision evidence" >&2
+      return 1
+    fi
+    {
+      echo "decision_source=$decision_source"
+      grep -E \
+        'installed vLLM subprocess hook|decision=(delegate|commit) source=(explicit|native|generic)|selected NUMA nodes=' \
+        "$mode_dir/server.log" || true
+    } >"$mode_dir/decision-evidence.txt"
   fi
 
   if [[ "$case_name" == performance ]]; then

@@ -162,6 +162,15 @@ def automatic_affinity_context(
             commit.rollback()
         raise
 
+    logger.warning(
+        "[kunpeng-affinity] decision=commit source=generic "
+        "generic_attempted=true process_kind=%s local_rank=%s nodes=%s "
+        "transaction_status=COMMITTED",
+        call.process_kind,
+        call.local_rank,
+        list(resolution.nodes),
+    )
+
     try:
         yield
     except BaseException:

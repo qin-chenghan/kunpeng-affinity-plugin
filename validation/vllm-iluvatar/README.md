@@ -164,7 +164,8 @@ BENCH_MODES="off on"
 
 - `/health` 成功；
 - `/v1/completions` 请求成功；
-- 日志包含 Hook 安装和 `source=generic`；
+- 日志包含 Hook 安装，并记录正常优先级选择的 `source=native` 或 `source=generic`；
+- native 路径不得出现 generic 提交；generic 路径必须记录提交和 Worker 事务复用；
 - 保存服务主进程、EngineCore 和 Worker 的 CPU/NUMA 证据。
 
 性能阶段输出以下指标：
@@ -187,6 +188,7 @@ BENCH_MODES="off on"
 - 环境、拓扑、Provider 和插件安装日志；
 - explicit、native、generic、auto-fallback 运行时结果；
 - 模型服务命令、服务日志、请求响应和进程证据；
+- `decision-evidence.txt` 决策摘要和 `processes.json` 结构化进程证据；
 - off/on benchmark 原始 JSON；
 - `comparison.txt` 性能对比。
 
