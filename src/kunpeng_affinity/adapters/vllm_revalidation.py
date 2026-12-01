@@ -11,21 +11,11 @@ from kunpeng_affinity.adapters.vllm_candidate import (
     resolve_vllm_consumed_device,
     resolve_vllm_visibility_fingerprint,
 )
+from kunpeng_affinity.adapters.vllm_contract import (
+    invalid_transaction,
+    require_transaction,
+)
 from kunpeng_affinity.adapters.vllm_marker import read_committed_vllm_marker
-from kunpeng_affinity.core.errors import AffinityDiscoveryError
-
-
-def _invalid(
-    message: str,
-    *,
-    code: str = "INHERITED_RESULT_INVALID",
-) -> AffinityDiscoveryError:
-    return AffinityDiscoveryError(message, code=code)
-
-
-def _require(condition: bool, message: str) -> None:
-    if not condition:
-        raise _invalid(message)
 
 
 def _consumed_indices(
@@ -39,11 +29,11 @@ def _consumed_indices(
 ) -> list[int]:
     if process_kind == "EngineCore":
         return list(range(len(nodes)))
-    _require(
+    require_transaction(
         process_kind == "worker",
         f"unsupported process kind for inherited affinity: {process_kind!r}",
     )
-    _require(
+    require_transaction(
         isinstance(local_rank, int) and local_rank >= 0,
         "worker local_rank is unavailable for inherited affinity validation",
     )
@@ -51,8 +41,8 @@ def _consumed_indices(
     try:
         index = get_gpu_index(parallel_config, local_rank, dp_local_rank) if callable(get_gpu_index) else local_rank
     except (IndexError, TypeError, ValueError, AttributeError) as exc:
-        raise _invalid("vLLM could not compute the inherited worker GPU index") from exc
-    _require(
+        raise invalid_transaction("vLLM could not compute the inherited worker GPU index") from exc
+    require_transaction(
         isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(nodes),
         f"inherited worker GPU index {index!r} is outside marker nodes",
     )
@@ -85,13 +75,13 @@ def validate_inherited_vllm_transaction(
             sysfs_root=sysfs_root,
         )
         if current != marker.visibility_fingerprint:
-            raise _invalid("vLLM affinity snapshot changed before same-process reuse")
+            raise invalid_transaction("vLLM affinity snapshot changed before same-process reuse")
         return
 
     try:
         allowed_cpus = frozenset(os.sched_getaffinity(0))
     except (AttributeError, OSError) as exc:
-        raise _invalid("cannot read child CPU constraints for inherited affinity") from exc
+        raise invalid_transaction("cannot read child CPU constraints for inherited affinity") from exc
 
     for index in _consumed_indices(
         numa_utils,
@@ -103,7 +93,7 @@ def validate_inherited_vllm_transaction(
     ):
         expected_mapping = marker.mappings[index]
         expected_resolution = marker.resolutions[index]
-        _require(
+        require_transaction(
             isinstance(expected_mapping, dict) and isinstance(expected_resolution, dict),
             "vLLM affinity transaction contains an invalid device snapshot",
         )
@@ -125,7 +115,7 @@ def validate_inherited_vllm_transaction(
                 "value": str(current.mapping.physical_device_id),
             }
         )
-        _require(
+        require_transaction(
             expected_mapping.get("logical_device_id") == index
             and expected_mapping.get("pci_bdf") == current.mapping.pci_bdf
             and expected_mapping.get("physical_device_id") == physical_id

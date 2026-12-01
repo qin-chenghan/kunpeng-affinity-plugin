@@ -10,8 +10,9 @@ from kunpeng_affinity.adapters.vllm_contract import (
     CAPABILITY_PROFILE,
     CONTRACT_VERSION,
     TRANSACTION_MARKER,
+    invalid_transaction,
+    require_transaction,
 )
-from kunpeng_affinity.core.errors import AffinityDiscoveryError
 from kunpeng_affinity.core.identity import serialized_snapshot_fingerprint
 
 
@@ -27,19 +28,6 @@ class CommittedVllmMarker:
     requested_provider: str | None
 
 
-def _invalid(
-    message: str,
-    *,
-    code: str = "INHERITED_RESULT_INVALID",
-) -> AffinityDiscoveryError:
-    return AffinityDiscoveryError(message, code=code)
-
-
-def _require(condition: bool, message: str) -> None:
-    if not condition:
-        raise _invalid(message)
-
-
 def read_committed_vllm_marker(
     parallel_config: Any,
 ) -> CommittedVllmMarker | None:
@@ -47,56 +35,56 @@ def read_committed_vllm_marker(
     marker = getattr(parallel_config, TRANSACTION_MARKER, None)
     if marker is None:
         return None
-    _require(
+    require_transaction(
         isinstance(marker, dict),
         "vLLM affinity transaction marker is not a mapping",
     )
     if marker.get("status") in {"PREPARED", "APPLIED"}:
-        raise _invalid(
+        raise invalid_transaction(
             "vLLM affinity transaction is still being committed",
             code="TRANSACTION_IN_PROGRESS",
         )
-    _require(
+    require_transaction(
         marker.get("status") == "COMMITTED",
         "vLLM affinity transaction is not committed",
     )
-    _require(
+    require_transaction(
         marker.get("contract_version") == CONTRACT_VERSION,
         "vLLM affinity transaction contract version is unsupported",
     )
     owner_pid = marker.get("pid")
-    _require(
+    require_transaction(
         isinstance(owner_pid, int) and not isinstance(owner_pid, bool),
         "vLLM affinity transaction has no valid owner PID",
     )
-    _require(
+    require_transaction(
         marker.get("capability_profile") == CAPABILITY_PROFILE,
         "vLLM affinity transaction capability profile is unsupported",
     )
-    _require(
+    require_transaction(
         isinstance(marker.get("transaction_id"), str) and bool(marker["transaction_id"]),
         "vLLM affinity transaction has no transaction ID",
     )
 
     fingerprint = marker.get("visibility_fingerprint")
     snapshot_json = marker.get("snapshot_json")
-    _require(
+    require_transaction(
         isinstance(fingerprint, str) and bool(fingerprint),
         "vLLM affinity transaction has no snapshot fingerprint",
     )
-    _require(
+    require_transaction(
         isinstance(snapshot_json, str) and bool(snapshot_json),
         "vLLM affinity transaction has no serialized snapshot",
     )
-    _require(
+    require_transaction(
         serialized_snapshot_fingerprint(snapshot_json) == fingerprint,
         "vLLM affinity transaction snapshot digest does not match",
     )
     try:
         snapshot = json.loads(snapshot_json)
     except (TypeError, ValueError) as exc:
-        raise _invalid("vLLM affinity transaction snapshot is not valid JSON") from exc
-    _require(
+        raise invalid_transaction("vLLM affinity transaction snapshot is not valid JSON") from exc
+    require_transaction(
         isinstance(snapshot, dict),
         "vLLM affinity transaction snapshot is not a mapping",
     )
@@ -104,7 +92,7 @@ def read_committed_vllm_marker(
     mappings = snapshot.get("mappings")
     resolutions = snapshot.get("resolutions")
     metadata = snapshot.get("metadata")
-    _require(
+    require_transaction(
         isinstance(mappings, list)
         and isinstance(resolutions, list)
         and isinstance(metadata, dict)
@@ -114,24 +102,24 @@ def read_committed_vllm_marker(
     )
 
     nodes = marker.get("written_nodes")
-    _require(
+    require_transaction(
         isinstance(nodes, list) and bool(nodes),
         "vLLM affinity transaction has no written NUMA nodes",
     )
-    _require(
+    require_transaction(
         all(isinstance(node, int) and not isinstance(node, bool) and node >= 0 for node in nodes),
         "vLLM affinity transaction has invalid written NUMA nodes",
     )
-    _require(
+    require_transaction(
         len(nodes) == len(resolutions),
         "vLLM affinity transaction node count does not match its snapshot",
     )
-    _require(
+    require_transaction(
         getattr(parallel_config, "numa_bind_nodes", None) == nodes,
         "vLLM affinity transaction field numa_bind_nodes was modified externally",
     )
     requested_provider = marker.get("requested_provider")
-    _require(
+    require_transaction(
         requested_provider is None or isinstance(requested_provider, str),
         "vLLM affinity transaction requested provider is invalid",
     )

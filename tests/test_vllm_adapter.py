@@ -340,14 +340,21 @@ class VllmGenericAdapterTest(unittest.TestCase):
 
         from kunpeng_affinity.adapters.vllm_resolution import resolve_automatic_nodes
 
-        resolution = resolve_automatic_nodes(
-            query,
-            FourDevicePlatform,
-            force_generic=False,
-            native_classifier=classify_vllm_native_result,
-            registry_factory=poison,
-            generic_resolution=poison,
-        )
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.provider_registry",
+                side_effect=poison,
+            ),
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.resolve_generic_nodes",
+                side_effect=poison,
+            ),
+        ):
+            resolution = resolve_automatic_nodes(
+                query,
+                FourDevicePlatform,
+                force_generic=False,
+            )
 
         self.assertEqual(resolution.source, "native")
         self.assertEqual(resolution.nodes, (1, 1, 3, 3))

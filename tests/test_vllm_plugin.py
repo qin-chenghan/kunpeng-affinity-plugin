@@ -169,19 +169,24 @@ class VllmPluginTest(unittest.TestCase):
         )
         registry = object()
 
-        eligibility = Mock()
-        resolver = Mock(return_value=batch)
-        result = resolve_generic_nodes(
-            self.numa_utils,
-            object(),
-            registry,
-            requested_provider="test-provider",
-            process_kind="worker",
-            local_rank=0,
-            dp_local_rank=None,
-            eligibility_checker=eligibility,
-            generic_resolver=resolver,
-        )
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.check_vllm_generic_eligibility"
+            ) as eligibility,
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.vllm_candidate.resolve_vllm_generic_affinity",
+                return_value=batch,
+            ) as resolver,
+        ):
+            result = resolve_generic_nodes(
+                self.numa_utils,
+                object(),
+                registry,
+                requested_provider="test-provider",
+                process_kind="worker",
+                local_rank=0,
+                dp_local_rank=None,
+            )
 
         self.assertEqual(result.nodes, (3,))
         self.assertEqual(result.visibility_fingerprint, "fingerprint")
@@ -266,11 +271,11 @@ class VllmPluginTest(unittest.TestCase):
             )
         )
 
-    def test_version_string_is_reported_without_gating_installation(self) -> None:
+    def test_vllm_0251_vendor_local_version_installs_hook(self) -> None:
         with patch.object(
             vllm_plugin,
             "_vllm_version",
-            return_value="vendor-build",
+            return_value="0.25.1+ascend.8.0",
         ):
             vllm_plugin.install()
 
@@ -649,15 +654,26 @@ class VllmPluginTest(unittest.TestCase):
             )
         )
         generic = Mock(return_value=self.resolution([3], "generic"))
-        resolution = resolve_automatic_nodes(
-            self.numa_utils,
-            object(),
-            force_generic=False,
-            dp_local_rank=3,
-            native_classifier=classifier,
-            registry_factory=Mock(return_value=object()),
-            generic_resolution=generic,
-        )
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.classify_vllm_native_result",
+                classifier,
+            ),
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.provider_registry",
+                return_value=object(),
+            ),
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.resolve_generic_nodes",
+                generic,
+            ),
+        ):
+            resolution = resolve_automatic_nodes(
+                self.numa_utils,
+                object(),
+                force_generic=False,
+                dp_local_rank=3,
+            )
 
         self.assertEqual(resolution.nodes, (3,))
         self.assertEqual(resolution.source, "generic")
@@ -674,13 +690,21 @@ class VllmPluginTest(unittest.TestCase):
             )
         )
         generic = Mock()
-        with self.assertRaises(RuntimeError) as captured:
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.classify_vllm_native_result",
+                classifier,
+            ),
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.resolve_generic_nodes",
+                generic,
+            ),
+            self.assertRaises(RuntimeError) as captured,
+        ):
             resolve_automatic_nodes(
                 self.numa_utils,
                 object(),
                 force_generic=False,
-                native_classifier=classifier,
-                generic_resolution=generic,
             )
 
         self.assertIs(captured.exception, native_error)
@@ -692,13 +716,21 @@ class VllmPluginTest(unittest.TestCase):
 
         generic = Mock(return_value=self.resolution([4], "generic"))
         self.numa_utils.get_auto_numa_nodes = lambda: None
-        resolution = resolve_automatic_nodes(
-            self.numa_utils,
-            SupportedPlatform,
-            force_generic=False,
-            registry_factory=Mock(return_value=object()),
-            generic_resolution=generic,
-        )
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.provider_registry",
+                return_value=object(),
+            ),
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.resolve_generic_nodes",
+                generic,
+            ),
+        ):
+            resolution = resolve_automatic_nodes(
+                self.numa_utils,
+                SupportedPlatform,
+                force_generic=False,
+            )
 
         self.assertEqual(resolution.source, "generic")
         self.assertEqual(resolution.nodes, (4,))
@@ -965,19 +997,41 @@ class VllmPluginTest(unittest.TestCase):
 
         self.assertIs(self.numa_utils.configure_subprocess, original)
 
-    def test_version_string_does_not_gate_hook_installation(self) -> None:
+    def test_unvalidated_version_auto_mode_does_not_install(self) -> None:
+        original = self.numa_utils.configure_subprocess
+        with (
+            patch.object(vllm_plugin, "_vllm_version", return_value="9.9.9"),
+            self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+        ):
+            vllm_plugin.install()
+
+        self.assertIs(self.numa_utils.configure_subprocess, original)
+        self.assertIn("Hook not installed", "\n".join(captured.output))
+
+    def test_upstream_postrelease_is_not_accepted_as_validated(self) -> None:
+        original = self.numa_utils.configure_subprocess
+        with (
+            patch.object(
+                vllm_plugin,
+                "_vllm_version",
+                return_value="0.23.0.post1",
+            ),
+            self.assertLogs(vllm_plugin.logger, level="WARNING"),
+        ):
+            vllm_plugin.install()
+
+        self.assertIs(self.numa_utils.configure_subprocess, original)
+
+    def test_unvalidated_version_strict_mode_fails(self) -> None:
         with (
             patch.dict(os.environ, {"KUNPENG_AFFINITY_MODE": "strict"}),
             patch.object(vllm_plugin, "_vllm_version", return_value="9.9.9"),
         ):
-            vllm_plugin.install()
-
-        self.assertTrue(
-            hasattr(
-                self.numa_utils.configure_subprocess,
-                "__kunpeng_affinity_original__",
-            )
-        )
+            with self.assertRaisesRegex(
+                AffinityIntegrationError,
+                "unsupported vLLM version",
+            ):
+                vllm_plugin.install()
 
 
 if __name__ == "__main__":

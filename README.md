@@ -104,8 +104,9 @@ vLLM Ascend environment.
 
 Invalid plugin configuration always fails. Framework configuration, device
 index, and binding-executor errors are not treated as discovery failures and
-are not swallowed by `auto` mode. Hook installation checks the framework
-function signature used by the adapter.
+are not swallowed by `auto` mode. Unsupported vLLM versions or incompatible
+Hook signatures leave the Hook uninstalled in `auto`/`off` mode and fail early
+in `strict` mode.
 
 For isolated integration testing, setting
 `KUNPENG_AFFINITY_VLLM_FORCE_GENERIC=1` forces a missing
@@ -130,14 +131,18 @@ A discovery failure on this forced path raises even when the plugin mode is
 | Explicit `numa_bind_nodes` | Preserve the nodes; the override does not replace them. |
 | Binding enabled, nodes missing | Bypass native NUMA discovery and resolve through the selected Provider and Linux topology. Discovery failure raises. |
 
-This switch neither enables `--numa-bind` nor selects a Provider. To compare
-binding against no binding, disable
+This switch neither enables `--numa-bind` nor selects a Provider. It also does
+not make every installation failure strict: version/signature checks still
+follow `KUNPENG_AFFINITY_MODE`. To compare binding against no binding, disable
 the framework's own binding in the baseline; plugin `off` alone is insufficient.
 
-The acceptance workflow in `validation/vllm-iluvatar/` requires vLLM 0.23.0.
-The plugin does not use the framework version string as a runtime allowlist;
-other environments must verify the required function signature and complete
-their own service validation.
+The supported vLLM base versions are 0.23.0, 0.25.1, and 0.26.0. Vendor-local
+builds such as `0.25.1+ascend.8.0` are accepted when their upstream base
+version is listed; upstream post/dev releases are not implicitly accepted.
+The 0.25.1 baseline is included for Ascend deployment compatibility and still
+requires the target environment's end-to-end validation before production use.
+The 0.26.0 baseline has additionally passed forced-generic and
+automatic-fallback short-lived subprocess diagnostics.
 
 ## SGLang plugin behavior
 
@@ -163,9 +168,9 @@ fallback behavior continues; `strict` raises from the query hook.
 `SGLANG_AUTO_NUMA_BIND=0` and explicit `server_args.numa_node` are always
 respected.
 
-The SGLang acceptance baseline is 0.5.18 on the ordinary Engine subprocess
-path. The adapter validates the target NUMA-query signature before registering
-the Hook. The Data Parallel
+This first adapter covers SGLang 0.5.18 and the observed 0.5.17.dev386+gc5bd3d7dc
+compatibility build on the ordinary Engine subprocess path. It validates the
+target NUMA-query signature before registering the Hook. The Data Parallel
 controller and Ray actor path have separate launch/binding code; generic
 fallback is explicitly skipped there until those paths are validated. Generic
 fallback is also skipped when `SGLANG_SET_CPU_AFFINITY=1`, because that feature

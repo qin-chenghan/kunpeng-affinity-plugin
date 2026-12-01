@@ -63,18 +63,12 @@ def resolve_generic_nodes(
     process_kind: str,
     local_rank: int | None,
     dp_local_rank: int | None,
-    eligibility_checker: Any | None = None,
-    generic_resolver: Any | None = None,
 ) -> AutomaticAffinityResolution:
     """Resolve a complete generic NUMA result through the provider pipeline."""
-    if eligibility_checker is None:
-        eligibility_checker = check_vllm_generic_eligibility
-    if generic_resolver is None:
-        generic_resolver = vllm_candidate.resolve_vllm_generic_affinity
-    eligibility_checker(numa_utils)
+    check_vllm_generic_eligibility(numa_utils)
 
     # Resolve every visible device as one batch so a partial result cannot be used.
-    batch = generic_resolver(
+    batch = vllm_candidate.resolve_vllm_generic_affinity(
         platform,
         registry=registry,
         requested_provider=requested_provider,
@@ -112,21 +106,12 @@ def resolve_automatic_nodes(
     process_kind: str = "worker",
     local_rank: int | None = None,
     dp_local_rank: int | None = None,
-    native_classifier: Any | None = None,
-    registry_factory: Any | None = None,
-    generic_resolution: Any | None = None,
 ) -> AutomaticAffinityResolution:
     """Select native NUMA results or resolve a complete generic candidate."""
-    if native_classifier is None:
-        native_classifier = classify_vllm_native_result
-    if registry_factory is None:
-        registry_factory = provider_registry
-    if generic_resolution is None:
-        generic_resolution = resolve_generic_nodes
     registry = None
     if not force_generic:
         # Classify the native result before deciding whether fallback is legal.
-        outcome = native_classifier(numa_utils, platform)
+        outcome = classify_vllm_native_result(numa_utils, platform)
         if outcome.status is NativeStatus.ERROR:
             assert outcome.original_error is not None
             raise outcome.original_error
@@ -151,8 +136,8 @@ def resolve_automatic_nodes(
 
     # Native discovery was unavailable or explicitly bypassed; only now build
     # the provider registry and inspect device identity.
-    registry = registry_factory(platform, requested_provider)
-    return generic_resolution(
+    registry = provider_registry(platform, requested_provider)
+    return resolve_generic_nodes(
         numa_utils,
         platform,
         registry,

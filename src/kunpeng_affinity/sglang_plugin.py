@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 _HOOK_MARKER = "__kunpeng_affinity_sglang_hook__"
 _HOOK_TARGET = "sglang.srt.utils.numa_utils.get_numa_node_if_available"
 _REQUIRED_HOOK_PARAMETERS = {"server_args", "gpu_id"}
+_SUPPORTED_SGLANG_VERSIONS = frozenset({"0.5.17.dev386+gc5bd3d7dc", "0.5.18"})
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
@@ -277,6 +278,19 @@ def register() -> None:
             code="PROVIDER_NOT_FOUND",
         )
     detected_version = _sglang_version()
+    if detected_version not in _SUPPORTED_SGLANG_VERSIONS:
+        message = (
+            f"unsupported SGLang version {detected_version}; validated versions are "
+            f"{sorted(_SUPPORTED_SGLANG_VERSIONS)}"
+        )
+        if mode is PluginMode.STRICT:
+            raise AffinityIntegrationError(
+                message,
+                code="FRAMEWORK_VERSION_UNSUPPORTED",
+            )
+        logger.warning("[kunpeng-affinity] %s; plugin Hook not registered", message)
+        return
+
     from sglang.srt.plugins import HookRegistry
     from sglang.srt.plugins.hook_registry import HookType
     from sglang.srt.utils import numa_utils
