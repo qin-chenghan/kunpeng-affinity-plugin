@@ -7,6 +7,7 @@ from pathlib import Path
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping, ProbeResult
+from kunpeng_affinity.providers.base import MappingBatch
 from kunpeng_affinity.topology.analyzer import normalize_bdf
 
 
@@ -36,33 +37,17 @@ class LinuxContextProvider:
         return ProbeResult(provider=self.name, supported=True)
 
     def map_all(self, contexts: Sequence[DeviceContext]) -> tuple[DeviceMapping, ...]:
-        mappings: list[DeviceMapping] = []
-        seen_bdfs: set[str] = set()
+        batch = MappingBatch()
         for context in contexts:
             raw_bdf, source, evidence = self._candidate(context)
-            try:
-                bdf = normalize_bdf(raw_bdf)
-            except (TypeError, ValueError) as exc:
-                raise DeviceMappingError(
-                    f"invalid BDF for logical device {context.logical_device_id}: {raw_bdf!r}",
-                    code="BDF_INVALID",
-                ) from exc
-            if bdf in seen_bdfs:
-                raise DeviceMappingError(
-                    f"BDF {bdf} is mapped more than once",
-                    code="DEVICE_MAPPING_CONFLICT",
-                )
-            seen_bdfs.add(bdf)
-            mappings.append(
-                DeviceMapping(
-                    logical_device_id=context.logical_device_id,
-                    pci_bdf=bdf,
-                    source=source,
-                    physical_device_id=context.runtime_device_id,
-                    evidence=evidence,
-                )
+            batch.add(
+                context,
+                raw_bdf,
+                source=source,
+                physical_device_id=context.runtime_device_id,
+                evidence=evidence,
             )
-        return tuple(mappings)
+        return batch.finish()
 
     def _candidate(self, context: DeviceContext) -> tuple[str, str, tuple[str, ...]]:
         if context.explicit_bdf is not None:

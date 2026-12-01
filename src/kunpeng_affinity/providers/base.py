@@ -3,10 +3,54 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping, ProbeResult
+from kunpeng_affinity.topology.analyzer import normalize_bdf
+
+
+class MappingBatch:
+    """Collect one ordered, validated, duplicate-free BDF mapping per device."""
+
+    def __init__(self) -> None:
+        self._mappings: list[DeviceMapping] = []
+        self._seen_bdfs: set[str] = set()
+
+    def add(
+        self,
+        context: DeviceContext,
+        raw_bdf: str,
+        *,
+        source: str,
+        physical_device_id: Any = None,
+        evidence: tuple[str, ...] = (),
+    ) -> None:
+        try:
+            bdf = normalize_bdf(raw_bdf)
+        except (TypeError, ValueError) as exc:
+            raise DeviceMappingError(
+                f"invalid BDF for logical device {context.logical_device_id}: {raw_bdf!r}",
+                code="BDF_INVALID",
+            ) from exc
+        if bdf in self._seen_bdfs:
+            raise DeviceMappingError(
+                f"BDF {bdf} is mapped more than once",
+                code="DEVICE_MAPPING_CONFLICT",
+            )
+        self._seen_bdfs.add(bdf)
+        self._mappings.append(
+            DeviceMapping(
+                logical_device_id=context.logical_device_id,
+                pci_bdf=bdf,
+                source=source,
+                physical_device_id=physical_device_id,
+                evidence=evidence,
+            )
+        )
+
+    def finish(self) -> tuple[DeviceMapping, ...]:
+        return tuple(self._mappings)
 
 
 class DeviceMapper(Protocol):

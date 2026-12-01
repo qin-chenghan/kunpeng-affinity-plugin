@@ -11,7 +11,7 @@ from typing import Any
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping
-from kunpeng_affinity.providers.base import CachedDeviceMapper
+from kunpeng_affinity.providers.base import CachedDeviceMapper, MappingBatch
 from kunpeng_affinity.topology.analyzer import normalize_bdf
 
 _UUID_RE = re.compile(
@@ -130,8 +130,7 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
     def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
         # Query the host-wide inventory once, then join each visible device by UUID.
         uuid_to_row = self._inventory()
-        mappings: list[DeviceMapping] = []
-        seen_bdfs: set[str] = set()
+        batch = MappingBatch()
         for context in contexts:
             # Runtime UUID follows visibility remapping; physical index order does not.
             gpu_uuid = self._device_uuid(context.logical_device_id)
@@ -142,26 +141,18 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
                     f"ixsmi has no PCI BDF for vLLM device UUID {gpu_uuid}",
                     code="DEVICE_MAPPING_MISSING",
                 ) from exc
-            if bdf in seen_bdfs:
-                raise DeviceMappingError(
-                    f"BDF {bdf} is mapped more than once",
-                    code="DEVICE_MAPPING_CONFLICT",
-                )
-            seen_bdfs.add(bdf)
-            mappings.append(
-                DeviceMapping(
-                    logical_device_id=context.logical_device_id,
-                    pci_bdf=bdf,
-                    source=self.name,
-                    physical_device_id=physical_id,
-                    evidence=(
-                        "vllm.platform.get_device_uuid",
-                        "ixsmi --query-gpu=uuid,pci.bus_id",
-                        f"uuid={normalized_uuid}",
-                    ),
-                )
+            batch.add(
+                context,
+                bdf,
+                source=self.name,
+                physical_device_id=physical_id,
+                evidence=(
+                    "vllm.platform.get_device_uuid",
+                    "ixsmi --query-gpu=uuid,pci.bus_id",
+                    f"uuid={normalized_uuid}",
+                ),
             )
-        return tuple(mappings)
+        return batch.finish()
 
     def _device_uuid(self, logical_device_id: int) -> str:
         method = getattr(self.platform, "get_device_uuid", None)

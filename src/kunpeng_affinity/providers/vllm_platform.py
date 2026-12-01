@@ -7,8 +7,7 @@ from typing import Any
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping
-from kunpeng_affinity.providers.base import CachedDeviceMapper
-from kunpeng_affinity.topology.analyzer import normalize_bdf
+from kunpeng_affinity.providers.base import CachedDeviceMapper, MappingBatch
 
 
 class VllmPlatformProvider(CachedDeviceMapper):
@@ -29,8 +28,7 @@ class VllmPlatformProvider(CachedDeviceMapper):
 
     def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
         bus_ids = self._bus_ids()
-        mappings: list[DeviceMapping] = []
-        seen_bdfs: set[str] = set()
+        batch = MappingBatch()
         for context in contexts:
             physical_id = self._physical_id(context)
             try:
@@ -40,32 +38,17 @@ class VllmPlatformProvider(CachedDeviceMapper):
                     f"vLLM platform has no PCI BDF for physical device {physical_id}",
                     code="DEVICE_MAPPING_MISSING",
                 ) from exc
-            try:
-                bdf = normalize_bdf(raw_bdf)
-            except (TypeError, ValueError) as exc:
-                raise DeviceMappingError(
-                    f"vLLM platform returned invalid BDF for physical device {physical_id}: {raw_bdf!r}",
-                    code="BDF_INVALID",
-                ) from exc
-            if bdf in seen_bdfs:
-                raise DeviceMappingError(
-                    f"BDF {bdf} is mapped more than once",
-                    code="DEVICE_MAPPING_CONFLICT",
-                )
-            seen_bdfs.add(bdf)
-            mappings.append(
-                DeviceMapping(
-                    logical_device_id=context.logical_device_id,
-                    pci_bdf=bdf,
-                    source=self.name,
-                    physical_device_id=physical_id,
-                    evidence=(
-                        "platform.get_all_gpu_pci_bus_ids",
-                        f"physical_device_id={physical_id}",
-                    ),
-                )
+            batch.add(
+                context,
+                raw_bdf,
+                source=self.name,
+                physical_device_id=physical_id,
+                evidence=(
+                    "platform.get_all_gpu_pci_bus_ids",
+                    f"physical_device_id={physical_id}",
+                ),
             )
-        return tuple(mappings)
+        return batch.finish()
 
     def _bus_ids(self) -> Mapping[int, str]:
         method = getattr(self.platform, "get_all_gpu_pci_bus_ids", None)

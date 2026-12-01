@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping, ProbeResult
-from kunpeng_affinity.topology.analyzer import normalize_bdf
+from kunpeng_affinity.providers.base import MappingBatch
 
 
 class StaticMappingProvider:
@@ -37,8 +37,7 @@ class StaticMappingProvider:
         return ProbeResult(provider=self.name, supported=True)
 
     def map_all(self, contexts: Sequence[DeviceContext]) -> tuple[DeviceMapping, ...]:
-        mappings: list[DeviceMapping] = []
-        seen_bdfs: set[str] = set()
+        batch = MappingBatch()
         for context in contexts:
             raw_bdf = context.explicit_bdf or self._mapping.get(context.logical_device_id)
             if raw_bdf is None:
@@ -46,25 +45,10 @@ class StaticMappingProvider:
                     f"no PCI BDF mapping for logical device {context.logical_device_id}",
                     code="DEVICE_MAPPING_MISSING",
                 )
-            try:
-                bdf = normalize_bdf(raw_bdf)
-            except (TypeError, ValueError) as exc:
-                raise DeviceMappingError(
-                    f"invalid BDF for logical device {context.logical_device_id}: {raw_bdf!r}",
-                    code="BDF_INVALID",
-                ) from exc
-            if bdf in seen_bdfs:
-                raise DeviceMappingError(
-                    f"BDF {bdf} is mapped more than once",
-                    code="DEVICE_MAPPING_CONFLICT",
-                )
-            seen_bdfs.add(bdf)
-            mappings.append(
-                DeviceMapping(
-                    logical_device_id=context.logical_device_id,
-                    pci_bdf=bdf,
-                    source="explicit-config",
-                    evidence=("deployment mapping",),
-                )
+            batch.add(
+                context,
+                raw_bdf,
+                source="explicit-config",
+                evidence=("deployment mapping",),
             )
-        return tuple(mappings)
+        return batch.finish()
