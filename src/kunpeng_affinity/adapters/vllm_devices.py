@@ -3,26 +3,19 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from kunpeng_affinity.core.errors import AffinityDiscoveryError
 from kunpeng_affinity.core.models import DeviceContext
 from kunpeng_affinity.providers import (
-    AscendSysfsProvider,
     IluvatarRuntimeProvider,
     ProviderRegistry,
     VllmPlatformProvider,
 )
-from kunpeng_affinity.providers.ascend_sysfs import (
-    ASCEND_VISIBLE_DEVICES,
-    parse_visible_device_ids,
-)
 
 VLLM_PROVIDER_NAMES = frozenset(
     {
-        AscendSysfsProvider.name,
         IluvatarRuntimeProvider.name,
         VllmPlatformProvider.name,
     }
@@ -60,14 +53,15 @@ def create_vllm_provider_registry(
 ) -> ProviderRegistry:
     """Build identity providers, preferring direct platform BDF support."""
     registry = ProviderRegistry()
-    if requested_provider == AscendSysfsProvider.name:
-        provider = AscendSysfsProvider(sysfs_root=sysfs_root)
-    elif requested_provider == IluvatarRuntimeProvider.name:
+    if requested_provider == IluvatarRuntimeProvider.name:
         provider = _iluvatar_provider(platform)
     elif requested_provider == VllmPlatformProvider.name:
         provider = VllmPlatformProvider(platform)
-    elif os.environ.get(ASCEND_VISIBLE_DEVICES) is not None:
-        provider = AscendSysfsProvider(sysfs_root=sysfs_root)
+    elif requested_provider not in {None, "auto"}:
+        raise AffinityDiscoveryError(
+            f"provider {requested_provider!r} is not registered for vLLM",
+            code="PROVIDER_NOT_FOUND",
+        )
     elif _has_direct_bdf(platform):
         provider = VllmPlatformProvider(platform)
     else:
@@ -102,16 +96,9 @@ def build_vllm_device_contexts(
     dp_local_rank: int | None = None,
     allowed_cpus: frozenset[int] | set[int] | None = None,
     requested_provider: str | None = None,
-    environ: Mapping[str, str] | None = None,
 ) -> tuple[DeviceContext, ...]:
     """Build one ordered context for every framework-visible device."""
-    active_environ = os.environ if environ is None else environ
-    if requested_provider == AscendSysfsProvider.name or (
-        requested_provider in {None, "auto"} and active_environ.get(ASCEND_VISIBLE_DEVICES) is not None
-    ):
-        count = len(parse_visible_device_ids(active_environ.get(ASCEND_VISIBLE_DEVICES)))
-    else:
-        count = vllm_device_count(platform)
+    count = vllm_device_count(platform)
     if allowed_cpus is not None:
         effective_allowed = frozenset(allowed_cpus)
     else:

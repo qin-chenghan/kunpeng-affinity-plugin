@@ -462,6 +462,17 @@ class SglangHookDecisionTest(unittest.TestCase):
         ):
             register()
 
+    def test_iluvatar_provider_is_rejected_for_sglang(self) -> None:
+        with (
+            patch("kunpeng_affinity.sglang_plugin.load_plugin_mode", return_value=PluginMode.AUTO),
+            patch(
+                "kunpeng_affinity.sglang_plugin.load_plugin_config",
+                return_value=PluginConfig(provider="iluvatar-runtime-pci"),
+            ),
+            self.assertRaisesRegex(PluginConfigError, "not registered for SGLang"),
+        ):
+            register()
+
     def test_unvalidated_sglang_version_is_not_registered_in_auto_mode(self) -> None:
         with (
             patch("kunpeng_affinity.sglang_plugin.load_plugin_mode", return_value=PluginMode.AUTO),

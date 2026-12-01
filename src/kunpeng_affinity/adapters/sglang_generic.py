@@ -169,14 +169,6 @@ class SglangRuntimeProvider:
                 environ=self.environ,
             ).map_all(contexts)
 
-        if self.requested_provider == IluvatarRuntimeProvider.name:
-            return IluvatarRuntimeProvider(
-                self.platform,
-                ixsmi=self.ixsmi,
-                timeout=self.timeout,
-                command_runner=self.command_runner,
-            ).map_all(contexts)
-
         # Prefer a complete direct runtime BDF mapping when the runtime exposes it.
         direct = tuple(self.platform.get_device_bdf(c.logical_device_id) for c in contexts)
         if all(bdf is not None for bdf in direct):

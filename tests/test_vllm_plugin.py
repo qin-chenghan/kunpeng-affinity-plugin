@@ -615,35 +615,18 @@ class VllmPluginTest(unittest.TestCase):
             "vllm-platform-pci",
         )
 
-    def test_explicit_ascend_provider_reaches_resolution(self) -> None:
-        config = types.SimpleNamespace(
-            parallel_config=types.SimpleNamespace(
-                numa_bind=True,
-                numa_bind_nodes=None,
-                numa_bind_cpus=None,
-            )
-        )
+    def test_ascend_provider_is_rejected_before_hook_installation(self) -> None:
+        original = self.numa_utils.configure_subprocess
         with (
             patch.dict(
                 os.environ,
                 {"KUNPENG_AFFINITY_PROVIDER": "ascend-sysfs-pci"},
             ),
-            patch.object(vllm_plugin, "_current_platform", return_value=object()),
-            patch.object(
-                vllm_plugin,
-                "resolve_automatic_nodes",
-                return_value=self.resolution([1], "native"),
-            ) as resolver,
-            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
+            self.assertRaisesRegex(AffinityIntegrationError, "not registered for vLLM"),
         ):
             vllm_plugin.install()
-            with self.numa_utils.configure_subprocess(config, 0):
-                pass
 
-        self.assertEqual(
-            resolver.call_args.kwargs["requested_provider"],
-            "ascend-sysfs-pci",
-        )
+        self.assertIs(self.numa_utils.configure_subprocess, original)
 
     def test_native_capability_gap_falls_back_to_generic(self) -> None:
         classifier = Mock(

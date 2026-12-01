@@ -78,7 +78,6 @@ def _generic_node(gpu_id: int, provider: str) -> int:
     if provider not in {
         "auto",
         "sglang-runtime-pci",
-        "iluvatar-runtime-pci",
         "ascend-sysfs-pci",
     }:
         raise PluginConfigError(
@@ -270,7 +269,6 @@ def register() -> None:
     if config.provider not in {
         "auto",
         "sglang-runtime-pci",
-        "iluvatar-runtime-pci",
         "ascend-sysfs-pci",
     }:
         raise PluginConfigError(

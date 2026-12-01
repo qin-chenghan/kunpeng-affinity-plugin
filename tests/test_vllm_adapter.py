@@ -29,6 +29,7 @@ from kunpeng_affinity.providers import (
     AscendSysfsProvider,
     ProviderRegistry,
     StaticMappingProvider,
+    VllmPlatformProvider,
 )
 
 
@@ -119,28 +120,15 @@ class VllmGenericAdapterTest(unittest.TestCase):
 
         provider_type.assert_called_once_with(FakePlatform, ixsmi="/tmp/test-ixsmi")
 
-    def test_explicit_ascend_provider_uses_sysfs_mapping(self) -> None:
-        attribute = self.root / "bus/pci/devices/0000:ab:00.0/devdrv_sysfs_bdf_to_devid"
-        attribute.write_text("0000:ab:00.0 ---> 0\n", encoding="ascii")
-        with patch.dict(
-            os.environ,
-            {"ASCEND_RT_VISIBLE_DEVICES": "0"},
-            clear=False,
-        ):
-            registry = create_vllm_provider_registry(
+    def test_explicit_ascend_provider_is_rejected(self) -> None:
+        with self.assertRaisesRegex(AffinityDiscoveryError, "not registered for vLLM"):
+            create_vllm_provider_registry(
                 FakePlatform,
                 requested_provider=AscendSysfsProvider.name,
                 sysfs_root=self.root,
             )
-            provider = registry.select(
-                (types.SimpleNamespace(logical_device_id=0),),
-                requested=AscendSysfsProvider.name,
-            )
 
-        self.assertIsInstance(provider, AscendSysfsProvider)
-        self.assertEqual(provider.sysfs_root, self.root)
-
-    def test_auto_ascend_provider_precedes_platform_bdf_api(self) -> None:
+    def test_auto_provider_uses_platform_bdf_when_ascend_visibility_is_set(self) -> None:
         with patch.dict(
             os.environ,
             {"ASCEND_RT_VISIBLE_DEVICES": "0"},
@@ -151,8 +139,7 @@ class VllmGenericAdapterTest(unittest.TestCase):
                 sysfs_root=self.root,
             )
 
-        self.assertIsInstance(registry._providers[AscendSysfsProvider.name], AscendSysfsProvider)
-        self.assertEqual(tuple(registry._providers), (AscendSysfsProvider.name,))
+        self.assertEqual(tuple(registry._providers), (VllmPlatformProvider.name,))
 
     def test_incomplete_platform_bdf_mapping_uses_runtime_fallback(self) -> None:
         class IncompletePlatform(FakePlatform):
@@ -169,43 +156,29 @@ class VllmGenericAdapterTest(unittest.TestCase):
 
         self.assertEqual(tuple(registry._providers), ("iluvatar-runtime-pci",))
 
-    def test_ascend_context_batch_does_not_query_platform_device_count(self) -> None:
-        class NonCudaPlatform:
+    def test_context_batch_ignores_ascend_visibility(self) -> None:
+        class CountingPlatform(FakePlatform):
             @classmethod
             def device_count(cls):
-                raise AssertionError("Ascend context discovery must not query the CUDA-like platform count")
+                return 2
 
-        for provider in ("auto", AscendSysfsProvider.name):
-            with self.subTest(provider=provider):
-                contexts = build_vllm_device_contexts(
-                    NonCudaPlatform,
-                    requested_provider=provider,
-                    environ={"ASCEND_RT_VISIBLE_DEVICES": "3,1,7,2"},
-                )
-
-                self.assertEqual([context.logical_device_id for context in contexts], [0, 1, 2, 3])
-
-    def test_ascend_provider_resolves_complete_linux_affinity(self) -> None:
-        attribute = self.root / "bus/pci/devices/0000:ab:00.0/devdrv_sysfs_bdf_to_devid"
-        attribute.write_text("0000:ab:00.0 ---> 4\n", encoding="ascii")
         with patch.dict(
             os.environ,
-            {"ASCEND_RT_VISIBLE_DEVICES": "4"},
+            {"ASCEND_RT_VISIBLE_DEVICES": "3,1,7,2"},
             clear=False,
         ):
-            batch = resolve_vllm_generic_affinity(
+            contexts = build_vllm_device_contexts(CountingPlatform)
+
+        self.assertEqual([context.logical_device_id for context in contexts], [0, 1])
+
+    def test_generic_resolution_rejects_ascend_provider(self) -> None:
+        with self.assertRaisesRegex(AffinityDiscoveryError, "not registered for vLLM"):
+            resolve_vllm_generic_affinity(
                 FakePlatform,
                 sysfs_root=self.root,
                 allowed_cpus={9, 10, 11},
                 requested_provider=AscendSysfsProvider.name,
             )
-
-        self.assertTrue(batch.committable)
-        result = batch.ordered_results[0]
-        self.assertEqual(result.mapping.physical_device_id, 4)
-        self.assertEqual(result.mapping.pci_bdf, "0000:ab:00.0")
-        self.assertEqual(result.affinity.numa_node, 3)
-        self.assertEqual(result.affinity.target_cpus, {9, 10, 11})
 
     def test_explicit_runtime_provider_survives_implicit_registry_creation(
         self,
