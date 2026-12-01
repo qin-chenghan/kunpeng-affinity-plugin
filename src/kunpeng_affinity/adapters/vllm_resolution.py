@@ -108,7 +108,6 @@ def resolve_automatic_nodes(
     dp_local_rank: int | None = None,
 ) -> AutomaticAffinityResolution:
     """Select native NUMA results or resolve a complete generic candidate."""
-    registry = None
     if not force_generic:
         # Classify the native result before deciding whether fallback is legal.
         outcome = classify_vllm_native_result(numa_utils, platform)

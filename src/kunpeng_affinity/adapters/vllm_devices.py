@@ -61,28 +61,26 @@ def create_vllm_provider_registry(
     """Build identity providers, preferring direct platform BDF support."""
     registry = ProviderRegistry()
     if requested_provider == AscendSysfsProvider.name:
-        registry.register(AscendSysfsProvider(sysfs_root=sysfs_root))
+        provider = AscendSysfsProvider(sysfs_root=sysfs_root)
     elif requested_provider == IluvatarRuntimeProvider.name:
-        registry.register(
-            IluvatarRuntimeProvider(
-                platform,
-                ixsmi=os.environ.get("KUNPENG_AFFINITY_IXSMI", "ixsmi"),
-            )
-        )
+        provider = _iluvatar_provider(platform)
     elif requested_provider == VllmPlatformProvider.name:
-        registry.register(VllmPlatformProvider(platform))
+        provider = VllmPlatformProvider(platform)
     elif os.environ.get(ASCEND_VISIBLE_DEVICES) is not None:
-        registry.register(AscendSysfsProvider(sysfs_root=sysfs_root))
+        provider = AscendSysfsProvider(sysfs_root=sysfs_root)
     elif _has_direct_bdf(platform):
-        registry.register(VllmPlatformProvider(platform))
+        provider = VllmPlatformProvider(platform)
     else:
-        registry.register(
-            IluvatarRuntimeProvider(
-                platform,
-                ixsmi=os.environ.get("KUNPENG_AFFINITY_IXSMI", "ixsmi"),
-            )
-        )
+        provider = _iluvatar_provider(platform)
+    registry.register(provider)
     return registry
+
+
+def _iluvatar_provider(platform: Any) -> IluvatarRuntimeProvider:
+    return IluvatarRuntimeProvider(
+        platform,
+        ixsmi=os.environ.get("KUNPENG_AFFINITY_IXSMI", "ixsmi"),
+    )
 
 
 def _has_direct_bdf(platform: Any) -> bool:

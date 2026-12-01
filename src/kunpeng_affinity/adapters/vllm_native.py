@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from kunpeng_affinity.adapters.vllm_devices import vllm_device_count
 from kunpeng_affinity.core.errors import AffinityDiscoveryError
 from kunpeng_affinity.core.models import NativeOutcome, NativeStatus
 
@@ -38,8 +39,6 @@ def classify_vllm_native_result(numa_utils: Any, platform: Any) -> NativeOutcome
             failure_code="NATIVE_RESULT_INVALID",
             evidence=(f"native result type={type(raw_nodes).__name__}",),
         )
-    from kunpeng_affinity.adapters.vllm_devices import vllm_device_count
-
     try:
         count = vllm_device_count(platform)
     except AffinityDiscoveryError as exc:
