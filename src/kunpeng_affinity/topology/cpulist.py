@@ -1,6 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Linux CPU list parsing and formatting."""
 
 from __future__ import annotations
+
+_MAX_CPU_ID = 65535
 
 
 class CpuListError(ValueError):
@@ -25,6 +29,8 @@ def parse_cpulist(value: str) -> frozenset[int]:
                 raise CpuListError(f"invalid CPU number {item!r}") from exc
             if cpu < 0:
                 raise CpuListError(f"CPU number must be non-negative: {item!r}")
+            if cpu > _MAX_CPU_ID:
+                raise CpuListError(f"CPU number exceeds supported maximum: {item!r}")
             cpus.add(cpu)
             continue
 
@@ -37,6 +43,8 @@ def parse_cpulist(value: str) -> frozenset[int]:
             raise CpuListError(f"invalid CPU range {item!r}") from exc
         if start < 0 or end < 0 or start > end:
             raise CpuListError(f"invalid CPU range {item!r}")
+        if end > _MAX_CPU_ID:
+            raise CpuListError(f"CPU range exceeds supported maximum: {item!r}")
         cpus.update(range(start, end + 1))
     return frozenset(cpus)
 

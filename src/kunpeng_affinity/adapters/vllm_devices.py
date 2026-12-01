@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Build vLLM-visible device contexts and identity providers."""
 
 from __future__ import annotations
@@ -79,10 +81,7 @@ def _iluvatar_provider(platform: Any) -> IluvatarRuntimeProvider:
 
 def _has_direct_bdf(platform: Any) -> bool:
     try:
-        contexts = build_vllm_device_contexts(
-            platform,
-            requested_provider=VllmPlatformProvider.name,
-        )
+        contexts = build_vllm_device_contexts(platform)
     except AffinityDiscoveryError:
         return False
     return bool(VllmPlatformProvider(platform).probe(contexts).supported)
@@ -95,7 +94,6 @@ def build_vllm_device_contexts(
     local_rank: int | None = None,
     dp_local_rank: int | None = None,
     allowed_cpus: frozenset[int] | set[int] | None = None,
-    requested_provider: str | None = None,
 ) -> tuple[DeviceContext, ...]:
     """Build one ordered context for every framework-visible device."""
     count = vllm_device_count(platform)

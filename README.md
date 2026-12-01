@@ -242,7 +242,7 @@ system NUMA tools.
 | Requirement | Scope and purpose |
 |---|---|
 | Linux with multiple NUMA nodes | The generic automatic-binding precheck requires at least two nodes. A single-node system is skipped rather than treated as an optimization opportunity. |
-| Python 3.10+ and `packaging>=21` | Plugin requirements; the selected framework may require a newer Python. |
+| Python 3.10+, `packaging>=21`, and `regex` | Plugin requirements; the selected framework may require a newer Python. |
 | Compatible vLLM or SGLang installation | Use the supported versions listed above and the matching vendor extensions. Only the framework being used is required; version acceptance does not certify every hardware/launch path. |
 | Installed plugin metadata and active framework loader | Install into the service interpreter. Plugin filters must permit `kunpeng_affinity`, and the loader must run before the relevant subprocess launch. An entry point on disk alone does not prove the Hook was called. |
 | Usable `libnuma.so` or `libnuma.so.1` | Required by the framework NUMA probe, including SGLang V2. The library must load, report NUMA available, and allow the framework's memory-policy query. |
@@ -293,7 +293,7 @@ Prebuilt runtime use does not require `libnuma-dev` or `numactl-devel`. Source
 installation additionally needs pip and setuptools 64+ in the selected Python:
 
 ```bash
-python3 -m pip install 'packaging>=21' 'setuptools>=64'
+python3 -m pip install 'packaging>=21' 'regex' 'setuptools>=64'
 ```
 
 Git is needed to clone the repository and Bash to run its shell helpers.
@@ -327,7 +327,7 @@ framework = os.environ['FRAMEWORK']
 group = 'vllm.general_plugins' if framework == 'vllm' else 'sglang.srt.plugins'
 module = 'vllm.utils.numa_utils' if framework == 'vllm' else 'sglang.srt.utils.numa_utils'
 print('python:', sys.executable)
-for package in ('kunpeng-affinity-plugin', 'packaging', framework):
+for package in ('kunpeng-affinity-plugin', 'packaging', 'regex', framework):
     print(package, version(package))
 print('entry_points:', [ep.value for ep in entry_points(group=group) if ep.name == 'kunpeng_affinity'])
 print('allowed_cpus:', sorted(os.sched_getaffinity(0)))

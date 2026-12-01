@@ -33,7 +33,9 @@ class SglangTorchPlatform:
     def get_device_uuid(self, device_id: int) -> str:
         cuda = getattr(self.torch, "cuda", None)
         if cuda is None:
-            raise DeviceMappingError("torch runtime has no cuda module", code="PROVIDER_UNAVAILABLE")
+            raise DeviceMappingError(
+                "torch runtime has no cuda module", code="PROVIDER_UNAVAILABLE"
+            )
         for name in ("get_device_uuid", "_get_device_uuid"):
             method = getattr(cuda, name, None)
             if callable(method):
@@ -116,7 +118,8 @@ def _valid_bdf(value: object) -> str | None:
 
 def _uses_ascend_visibility(provider: str, environ: Mapping[str, str]) -> bool:
     return provider == AscendSysfsProvider.name or (
-        provider in {"auto", SglangRuntimeProvider.name} and environ.get(ASCEND_VISIBLE_DEVICES) is not None
+        provider in {"auto", SglangRuntimeProvider.name}
+        and environ.get(ASCEND_VISIBLE_DEVICES) is not None
     )
 
 
@@ -170,7 +173,9 @@ class SglangRuntimeProvider:
             ).map_all(contexts)
 
         # Prefer a complete direct runtime BDF mapping when the runtime exposes it.
-        direct = tuple(self.platform.get_device_bdf(c.logical_device_id) for c in contexts)
+        direct = tuple(
+            self.platform.get_device_bdf(c.logical_device_id) for c in contexts
+        )
         if all(bdf is not None for bdf in direct):
             return tuple(
                 DeviceMapping(
@@ -231,7 +236,10 @@ def resolve_sglang_numa_node(
             f"SGLang GPU id {gpu_id} is outside visible range 0..{count - 1}",
             code="DEVICE_INDEX_INVALID",
         )
-    contexts = tuple(DeviceContext(framework="sglang", logical_device_id=device_id) for device_id in range(count))
+    contexts = tuple(
+        DeviceContext(framework="sglang", logical_device_id=device_id)
+        for device_id in range(count)
+    )
     resolver = GenericAffinityProvider(
         SglangRuntimeProvider(
             platform,
@@ -247,7 +255,9 @@ def resolve_sglang_numa_node(
     )
     batch = resolver.resolve_all(contexts)
     if not batch.committable:
-        reason = "; ".join(batch.failure_summary) or "topology result is not committable"
+        reason = (
+            "; ".join(batch.failure_summary) or "topology result is not committable"
+        )
         raise DeviceMappingError(reason, code="BATCH_NOT_COMMITTABLE")
     # Re-sample the same complete batch immediately before returning the node.
     current = resolver.resolve_all(contexts)

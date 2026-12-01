@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Validate the committed vLLM affinity marker contract."""
 
 from __future__ import annotations
@@ -62,7 +64,8 @@ def read_committed_vllm_marker(
         "vLLM affinity transaction capability profile is unsupported",
     )
     require_transaction(
-        isinstance(marker.get("transaction_id"), str) and bool(marker["transaction_id"]),
+        isinstance(marker.get("transaction_id"), str)
+        and bool(marker["transaction_id"]),
         "vLLM affinity transaction has no transaction ID",
     )
 
@@ -83,7 +86,9 @@ def read_committed_vllm_marker(
     try:
         snapshot = json.loads(snapshot_json)
     except (TypeError, ValueError) as exc:
-        raise invalid_transaction("vLLM affinity transaction snapshot is not valid JSON") from exc
+        raise invalid_transaction(
+            "vLLM affinity transaction snapshot is not valid JSON"
+        ) from exc
     require_transaction(
         isinstance(snapshot, dict),
         "vLLM affinity transaction snapshot is not a mapping",
@@ -107,7 +112,10 @@ def read_committed_vllm_marker(
         "vLLM affinity transaction has no written NUMA nodes",
     )
     require_transaction(
-        all(isinstance(node, int) and not isinstance(node, bool) and node >= 0 for node in nodes),
+        all(
+            isinstance(node, int) and not isinstance(node, bool) and node >= 0
+            for node in nodes
+        ),
         "vLLM affinity transaction has invalid written NUMA nodes",
     )
     require_transaction(

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Deterministic provider selection."""
 
 from __future__ import annotations
@@ -55,7 +57,8 @@ class ProviderRegistry:
                 )
             if result.status is ProbeStatus.INVALID_CONTEXT:
                 raise PluginContractError(
-                    result.reason or f"provider {provider.name!r} received invalid context",
+                    result.reason
+                    or f"provider {provider.name!r} received invalid context",
                     code="INVALID_PROVIDER_CONTEXT",
                 )
             return result
@@ -76,10 +79,22 @@ class ProviderRegistry:
                 )
             return provider
 
-        supported = [provider for provider in self._providers.values() if probe(provider).status is ProbeStatus.MATCH]
+        supported: list[DeviceMapper] = []
+        probe_failures: list[str] = []
+        for provider in self._providers.values():
+            try:
+                result = probe(provider)
+            except ProviderSelectionError as exc:
+                # Auto selection is best-effort: one broken provider must not
+                # prevent another provider from mapping the same devices.
+                probe_failures.append(f"{provider.name}: {exc}")
+                continue
+            if result.status is ProbeStatus.MATCH:
+                supported.append(provider)
         if not supported:
+            detail = f" ({'; '.join(probe_failures)})" if probe_failures else ""
             raise ProviderSelectionError(
-                "no registered provider supports the requested devices",
+                "no registered provider supports the requested devices" + detail,
                 code="PROVIDER_NOT_FOUND",
             )
         if len(supported) > 1:

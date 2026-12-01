@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import io
@@ -9,12 +11,16 @@ from pathlib import Path
 
 from kunpeng_affinity.topology.analyzer import analyze_bdf, normalize_bdf
 from kunpeng_affinity.topology.cli import main
-from kunpeng_affinity.topology.cpulist import CpuListError, format_cpulist, parse_cpulist
+from kunpeng_affinity.topology.cpulist import (
+    CpuListError,
+    format_cpulist,
+    parse_cpulist,
+)
 from kunpeng_affinity.topology.models import ResultStatus
 
 
 class SysfsFixture:
-    def __init__(self, root: Path, node_cpus: dict[int, str], online: str = "0-15"):
+    def __init__(self, root: Path, node_cpus: dict[int, str], online: str):
         self.root = root
         (root / "bus/pci/devices").mkdir(parents=True)
         (root / "devices/system/cpu").mkdir(parents=True)
@@ -64,6 +70,10 @@ class CpuListTest(unittest.TestCase):
         with self.assertRaises(CpuListError):
             parse_cpulist("4-2")
 
+    def test_rejects_oversized_range(self) -> None:
+        with self.assertRaises(CpuListError):
+            parse_cpulist("0-100000")
+
 
 class BdfTest(unittest.TestCase):
     def test_normalizes_vendor_style_domain(self) -> None:
@@ -91,13 +101,18 @@ class TopologyAnalyzerTest(unittest.TestCase):
             local_cpulist="0-3",
         )
 
-        result = analyze_bdf("00000000:01:00.0", sysfs_root=self.root, allowed_cpus={2, 3, 4})
+        result = analyze_bdf(
+            "00000000:01:00.0", sysfs_root=self.root, allowed_cpus={2, 3, 4}
+        )
 
         self.assertEqual(result.status, ResultStatus.SUCCESS)
         self.assertEqual(result.numa_node, 0)
         self.assertEqual(result.numa_source, "endpoint")
         self.assertEqual(result.target_cpus, frozenset({2, 3}))
-        self.assertEqual([node.role for node in result.pci_path], ["endpoint", "pci-bridge"])
+        self.assertIn("caller-provided allowed CPU set", result.cpu_source or "")
+        self.assertEqual(
+            [node.role for node in result.pci_path], ["endpoint", "pci-bridge"]
+        )
 
     def test_cli_emits_structured_result(self) -> None:
         fixture = SysfsFixture(self.root, {0: "0-3"}, online="0-3")
@@ -138,7 +153,9 @@ class TopologyAnalyzerTest(unittest.TestCase):
             local_cpulist="4-7",
         )
 
-        result = analyze_bdf("0000:04:00.0", sysfs_root=self.root, allowed_cpus=set(range(8)))
+        result = analyze_bdf(
+            "0000:04:00.0", sysfs_root=self.root, allowed_cpus=set(range(8))
+        )
 
         self.assertEqual(result.status, ResultStatus.SUCCESS)
         self.assertEqual(result.numa_node, 1)
@@ -146,7 +163,7 @@ class TopologyAnalyzerTest(unittest.TestCase):
         self.assertEqual(len(result.pci_path), 4)
 
     def test_multi_level_switch_has_no_depth_limit(self) -> None:
-        fixture = SysfsFixture(self.root, {2: "8-15"})
+        fixture = SysfsFixture(self.root, {2: "8-15"}, online="8-15")
         path = [
             "0000:08:00.0",
             "0000:07:00.0",
@@ -157,7 +174,9 @@ class TopologyAnalyzerTest(unittest.TestCase):
         ]
         fixture.add_path(path, numa_nodes=[-1, 2, 2, 2, 2, 2])
 
-        result = analyze_bdf("0000:08:00.0", sysfs_root=self.root, allowed_cpus=set(range(16)))
+        result = analyze_bdf(
+            "0000:08:00.0", sysfs_root=self.root, allowed_cpus=set(range(16))
+        )
 
         self.assertEqual(result.status, ResultStatus.SUCCESS)
         self.assertEqual(result.numa_node, 2)
@@ -170,23 +189,41 @@ class TopologyAnalyzerTest(unittest.TestCase):
             numa_nodes=[0, 1],
         )
 
-        result = analyze_bdf("0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(8)))
+        result = analyze_bdf(
+            "0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(8))
+        )
 
         self.assertEqual(result.status, ResultStatus.FAILED)
         self.assertIn("conflicting NUMA evidence", result.diagnostics[0])
 
-    def test_unknown_numa_is_partial_and_not_bindable(self) -> None:
+    def test_unknown_numa_fails_and_is_not_bindable(self) -> None:
         fixture = SysfsFixture(self.root, {0: "0-3"}, online="0-3")
         fixture.add_path(
             ["0000:01:00.0", "0000:00:01.0"],
             numa_nodes=[-1, -1],
         )
 
-        result = analyze_bdf("0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4)))
+        result = analyze_bdf(
+            "0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4))
+        )
 
         self.assertEqual(result.status, ResultStatus.FAILED)
         self.assertEqual(result.failure_code, "NUMA_UNKNOWN")
         self.assertFalse(result.bindable)
+
+    def test_missing_devices_tree_is_a_structured_failure(self) -> None:
+        devices = self.root / "bus/pci/devices"
+        devices.mkdir(parents=True)
+        endpoint = self.root / "external/0000:01:00.0"
+        endpoint.mkdir(parents=True)
+        (devices / "0000:01:00.0").symlink_to(endpoint)
+
+        result = analyze_bdf(
+            "0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4))
+        )
+
+        self.assertEqual(result.status, ResultStatus.FAILED)
+        self.assertIn("not resolvable", result.diagnostics[0])
 
     def test_broken_parent_chain_fails(self) -> None:
         SysfsFixture(self.root, {0: "0-3"}, online="0-3")
@@ -195,7 +232,9 @@ class TopologyAnalyzerTest(unittest.TestCase):
         (endpoint / "numa_node").write_text("0", encoding="ascii")
         (self.root / "bus/pci/devices/0000:01:00.0").symlink_to(endpoint)
 
-        result = analyze_bdf("0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4)))
+        result = analyze_bdf(
+            "0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4))
+        )
 
         self.assertEqual(result.status, ResultStatus.FAILED)
         self.assertIn("incomplete", result.diagnostics[0])
@@ -222,7 +261,9 @@ class TopologyAnalyzerTest(unittest.TestCase):
             numa_nodes=[0, 0],
         )
 
-        result = analyze_bdf("0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4)))
+        result = analyze_bdf(
+            "0000:01:00.0", sysfs_root=self.root, allowed_cpus=set(range(4))
+        )
 
         self.assertEqual(result.status, ResultStatus.SUCCESS)
         self.assertEqual(result.numa_node, 0)

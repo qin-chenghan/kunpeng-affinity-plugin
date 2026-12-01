@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Stable identities for ordered framework-visible device mappings."""
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ def mapping_fingerprint(mappings: Sequence[DeviceMapping]) -> str:
         {
             "logical_device_id": mapping.logical_device_id,
             "pci_bdf": mapping.pci_bdf,
-            "physical_device_id": physical_device_id_payload(mapping.physical_device_id),
+            "physical_device_id": physical_device_id_payload(
+                mapping.physical_device_id
+            ),
             "instance_id": mapping.instance_id,
         }
         for mapping in mappings
@@ -32,7 +36,7 @@ def mapping_fingerprint(mappings: Sequence[DeviceMapping]) -> str:
         ensure_ascii=True,
         separators=(",", ":"),
         sort_keys=True,
-    ).encode("ascii")
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -47,7 +51,7 @@ def affinity_snapshot_fingerprint(
         mappings,
         resolutions,
         metadata=metadata,
-    ).encode("ascii")
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -66,7 +70,9 @@ def affinity_snapshot_json(
                 "pci_bdf": mapping.pci_bdf,
                 "source": mapping.source,
                 "evidence": list(mapping.evidence),
-                "physical_device_id": physical_device_id_payload(mapping.physical_device_id),
+                "physical_device_id": physical_device_id_payload(
+                    mapping.physical_device_id
+                ),
                 "instance_id": mapping.instance_id,
             }
             for mapping in mappings
@@ -104,4 +110,4 @@ def affinity_snapshot_json(
 
 def serialized_snapshot_fingerprint(snapshot_json: str) -> str:
     """Digest a canonical snapshot serialization."""
-    return hashlib.sha256(snapshot_json.encode("ascii")).hexdigest()
+    return hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()

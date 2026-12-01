@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import subprocess
@@ -23,12 +25,15 @@ class FakePlatform:
 
 
 def completed(output: str, returncode: int = 0) -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(args=["ixsmi"], returncode=returncode, stdout=output, stderr="query failed")
+    return subprocess.CompletedProcess(
+        args=["ixsmi"], returncode=returncode, stdout=output, stderr="query failed"
+    )
 
 
 class IluvatarRuntimeProviderTest(unittest.TestCase):
     output = (
-        f"0, 00000000:45:00.0, GPU-{UUID_0}, Iluvatar BI-V150\n1, 00000000:48:00.0, GPU-{UUID_1}, Iluvatar BI-V150\n"
+        f"0, 00000000:45:00.0, GPU-{UUID_0}, Iluvatar BI-V150\n"
+        f"1, 00000000:48:00.0, GPU-{UUID_1}, Iluvatar BI-V150\n"
     )
 
     def contexts(self) -> tuple[DeviceContext, ...]:
@@ -64,6 +69,10 @@ class IluvatarRuntimeProviderTest(unittest.TestCase):
         )
         self.assertEqual([item.physical_device_id for item in mappings], [1, 0])
         self.assertTrue(all(item.source == provider.name for item in mappings))
+        self.assertIn(
+            "ixsmi --query-gpu=index,uuid,pci.bus_id --format=csv,noheader,nounits",
+            mappings[0].evidence,
+        )
 
     def test_probe_rejects_missing_runtime_uuid(self) -> None:
         class NoUuidPlatform:
@@ -76,13 +85,30 @@ class IluvatarRuntimeProviderTest(unittest.TestCase):
         self.assertFalse(result.supported)
         self.assertIn("get_device_uuid", result.reason or "")
 
+    def test_probe_reports_out_of_range_runtime_device(self) -> None:
+        class IndexErrorPlatform:
+            @classmethod
+            def get_device_uuid(cls, device_id: int) -> str:
+                raise IndexError(device_id)
+
+        provider = IluvatarRuntimeProvider(
+            IndexErrorPlatform, command_runner=self.runner()
+        )
+
+        result = provider.probe((DeviceContext(framework="vllm", logical_device_id=0),))
+
+        self.assertFalse(result.supported)
+        self.assertIn("UUID query failed", result.reason or "")
+
     def test_probe_rejects_uuid_not_in_ixsmi_inventory(self) -> None:
         class UnknownUuidPlatform:
             @classmethod
             def get_device_uuid(cls, device_id: int) -> str:
                 return "GPU-00000000-0000-0000-0000-000000000000"
 
-        provider = IluvatarRuntimeProvider(UnknownUuidPlatform, command_runner=self.runner())
+        provider = IluvatarRuntimeProvider(
+            UnknownUuidPlatform, command_runner=self.runner()
+        )
 
         result = provider.probe((DeviceContext(framework="vllm", logical_device_id=0),))
 
@@ -90,8 +116,12 @@ class IluvatarRuntimeProviderTest(unittest.TestCase):
         self.assertIn("no PCI BDF", result.reason or "")
 
     def test_probe_rejects_duplicate_inventory_identity(self) -> None:
-        duplicate = f"0, 00000000:45:00.0, GPU-{UUID_0}\n1, 00000000:48:00.0, GPU-{UUID_0}\n"
-        provider = IluvatarRuntimeProvider(FakePlatform, command_runner=self.runner(duplicate))
+        duplicate = (
+            f"0, 00000000:45:00.0, GPU-{UUID_0}\n1, 00000000:48:00.0, GPU-{UUID_0}\n"
+        )
+        provider = IluvatarRuntimeProvider(
+            FakePlatform, command_runner=self.runner(duplicate)
+        )
 
         result = provider.probe(self.contexts())
 
@@ -99,7 +129,9 @@ class IluvatarRuntimeProviderTest(unittest.TestCase):
         self.assertIn("duplicate", result.reason or "")
 
     def test_probe_reports_command_failure(self) -> None:
-        provider = IluvatarRuntimeProvider(FakePlatform, command_runner=self.runner(returncode=1))
+        provider = IluvatarRuntimeProvider(
+            FakePlatform, command_runner=self.runner(returncode=1)
+        )
 
         result = provider.probe(self.contexts())
 

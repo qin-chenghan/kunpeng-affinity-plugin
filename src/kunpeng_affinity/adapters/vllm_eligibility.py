@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Preconditions for vLLM generic NUMA affinity discovery."""
 
 from __future__ import annotations

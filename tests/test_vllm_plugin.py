@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import json
@@ -7,6 +9,7 @@ import sys
 import types
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import ANY, Mock, patch
 
 from kunpeng_affinity.adapters import vllm_adapter as vllm_plugin
@@ -25,12 +28,20 @@ from kunpeng_affinity.core.errors import (
     PluginConfigError,
 )
 from kunpeng_affinity.core.identity import serialized_snapshot_fingerprint
-from kunpeng_affinity.core.models import NativeOutcome, NativeStatus
+from kunpeng_affinity.core.models import (
+    BatchAffinityResult,
+    BatchStatus,
+    NativeOutcome,
+    NativeStatus,
+)
 
 
 class VllmPluginTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.calls = []
+        self.calls: list[tuple[object, int, int | None, str]] = []
+        self.logger_handlers = list(vllm_plugin.logger.handlers)
+        self.logger_level = vllm_plugin.logger.level
+        self.logger_propagate = vllm_plugin.logger.propagate
         self.environment = patch.dict(
             os.environ,
             {
@@ -55,10 +66,10 @@ class VllmPluginTest(unittest.TestCase):
             yield
 
         self.numa_utils = types.ModuleType("vllm.utils.numa_utils")
-        self.numa_utils.configure_subprocess = original
+        self.numa_utils.configure_subprocess = original  # type: ignore[attr-defined]
         self.vllm = types.ModuleType("vllm")
         self.utils = types.ModuleType("vllm.utils")
-        self.utils.numa_utils = self.numa_utils
+        self.utils.numa_utils = self.numa_utils  # type: ignore[attr-defined]
 
         self.modules = patch.dict(
             sys.modules,
@@ -73,6 +84,10 @@ class VllmPluginTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.modules.stop()
         self.environment.stop()
+        vllm_plugin.logger.handlers.clear()
+        vllm_plugin.logger.handlers.extend(self.logger_handlers)
+        vllm_plugin.logger.setLevel(self.logger_level)
+        vllm_plugin.logger.propagate = self.logger_propagate
 
     @staticmethod
     def resolution(nodes, source, fingerprint=None):
@@ -82,7 +97,10 @@ class VllmPluginTest(unittest.TestCase):
                 {
                     "metadata": {"adapter": "vllm.configure_subprocess.v1"},
                     "mappings": [
-                        {"logical_device_id": index, "pci_bdf": f"0000:{index + 1:02x}:00.0"}
+                        {
+                            "logical_device_id": index,
+                            "pci_bdf": f"0000:{index + 1:02x}:00.0",
+                        }
                         for index, _ in enumerate(nodes)
                     ],
                     "resolutions": [{"numa_node": node} for node in nodes],
@@ -101,7 +119,9 @@ class VllmPluginTest(unittest.TestCase):
         )
 
     def test_vllm_call_parses_mixed_invocation_arguments(self) -> None:
-        config = types.SimpleNamespace(parallel_config=types.SimpleNamespace(numa_bind=True))
+        config = types.SimpleNamespace(
+            parallel_config=types.SimpleNamespace(numa_bind=True)
+        )
 
         call = VllmCall.from_invocation(
             (config, 2),
@@ -114,6 +134,79 @@ class VllmPluginTest(unittest.TestCase):
         self.assertEqual(call.process_kind, "EngineCore")
         self.assertTrue(call.numa_bind)
 
+    def test_vllm_call_binds_positional_arguments_by_signature_name(self) -> None:
+        config = types.SimpleNamespace(
+            parallel_config=types.SimpleNamespace(numa_bind=True)
+        )
+
+        call = VllmCall.from_invocation(
+            (config, 4, 2),
+            {"process_kind": "EngineCore"},
+            ("vllm_config", "dp_local_rank", "local_rank", "process_kind"),
+        )
+
+        self.assertEqual(call.local_rank, 2)
+        self.assertEqual(call.dp_local_rank, 4)
+        self.assertEqual(call.process_kind, "EngineCore")
+
+    def test_generic_resolution_passes_sysfs_root_to_both_stages(self) -> None:
+        root = Path("/tmp/kap-custom-sys")
+        batch = BatchAffinityResult(
+            ordered_results=(),
+            expected_device_count=0,
+            visibility_fingerprint="fp",
+            committable=True,
+            status=BatchStatus.COMMITTABLE,
+            snapshot_json="{}",
+        )
+
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution."
+                "check_vllm_generic_eligibility"
+            ) as eligibility,
+            patch(
+                "kunpeng_affinity.adapters.vllm_candidate."
+                "resolve_vllm_generic_affinity",
+                return_value=batch,
+            ) as candidate,
+        ):
+            resolve_generic_nodes(
+                self.numa_utils,
+                object(),
+                object(),
+                requested_provider=None,
+                process_kind="worker",
+                local_rank=0,
+                dp_local_rank=0,
+                sysfs_root=root,
+            )
+
+        self.assertEqual(eligibility.call_args.kwargs["sysfs_root"], root)
+        self.assertEqual(candidate.call_args.kwargs["sysfs_root"], root)
+
+    def test_auto_resolution_forwards_sysfs_root_to_generic(self) -> None:
+        root = Path("/tmp/kap-custom-sys")
+        generic = Mock(return_value=self.resolution([3], "generic"))
+        with (
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.provider_registry",
+                return_value=object(),
+            ),
+            patch(
+                "kunpeng_affinity.adapters.vllm_resolution.resolve_generic_nodes",
+                generic,
+            ),
+        ):
+            resolve_automatic_nodes(
+                self.numa_utils,
+                object(),
+                force_generic=True,
+                sysfs_root=root,
+            )
+
+        self.assertEqual(generic.call_args.kwargs["sysfs_root"], root)
+
     def test_register_wraps_and_delegates(self) -> None:
         config = types.SimpleNamespace(
             parallel_config=types.SimpleNamespace(
@@ -124,9 +217,13 @@ class VllmPluginTest(unittest.TestCase):
         with patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"):
             vllm_plugin.install()
 
-        with self.assertLogs(vllm_plugin.logger, level="WARNING") as captured:
-            with self.numa_utils.configure_subprocess(config, 2, dp_local_rank=1, process_kind="EngineCore"):
-                pass
+        with (
+            self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+            self.numa_utils.configure_subprocess(
+                config, 2, dp_local_rank=1, process_kind="EngineCore"
+            ),
+        ):
+            pass
 
         self.assertEqual(self.calls, [(config, 2, 1, "EngineCore")])
         self.assertIn("process_kind=EngineCore", "\n".join(captured.output))
@@ -147,7 +244,10 @@ class VllmPluginTest(unittest.TestCase):
             self.assertEqual(vllm_plugin.logger.level, logging.WARNING)
             self.assertFalse(vllm_plugin.logger.propagate)
             self.assertTrue(
-                any(getattr(handler, "__kunpeng_affinity_handler__", False) for handler in vllm_plugin.logger.handlers)
+                any(
+                    getattr(handler, "__kunpeng_affinity_handler__", False)
+                    for handler in vllm_plugin.logger.handlers
+                )
             )
         finally:
             vllm_plugin.logger.handlers.clear()
@@ -230,8 +330,7 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "revalidate_visibility"),
             patch.object(vllm_plugin, "commit_vllm_nodes", return_value=commit),
             self.assertRaisesRegex(RuntimeError, "marker conflict"),
-        ):
-            with automatic_affinity_context(
+            automatic_affinity_context(
                 current=original,
                 numa_utils=self.numa_utils,
                 mode=vllm_plugin.PluginMode.AUTO,
@@ -250,8 +349,9 @@ class VllmPluginTest(unittest.TestCase):
                 visibility_validator=vllm_plugin.revalidate_visibility,
                 commit_nodes=vllm_plugin.commit_vllm_nodes,
                 logger=vllm_plugin.logger,
-            ):
-                pass
+            ),
+        ):
+            pass
 
         self.assertEqual(events, ["entered", "exited", "rolled-back"])
         commit.rollback.assert_called_once_with()
@@ -298,25 +398,46 @@ class VllmPluginTest(unittest.TestCase):
         def incompatible(vllm_config, local_rank):
             yield
 
-        self.numa_utils.configure_subprocess = incompatible
-        with self.assertLogs(vllm_plugin.logger, level="WARNING") as captured:
+        self.numa_utils.configure_subprocess = incompatible  # type: ignore[attr-defined]
+        with (
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
+            self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+        ):
             vllm_plugin.install()
 
         self.assertIs(self.numa_utils.configure_subprocess, incompatible)
-        self.assertIn("Hook not installed", "\n".join(captured.output))
+        self.assertIn("missing parameters", "\n".join(captured.output))
 
     def test_incompatible_signature_strict_mode_fails(self) -> None:
         @contextmanager
         def incompatible(vllm_config, local_rank):
             yield
 
-        self.numa_utils.configure_subprocess = incompatible
-        with patch.dict(os.environ, {"KUNPENG_AFFINITY_MODE": "strict"}):
-            with self.assertRaisesRegex(
+        self.numa_utils.configure_subprocess = incompatible  # type: ignore[attr-defined]
+        with (
+            patch.dict(os.environ, {"KUNPENG_AFFINITY_MODE": "strict"}),
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
+            self.assertRaisesRegex(
                 AffinityIntegrationError,
                 "missing parameters",
-            ):
-                vllm_plugin.install()
+            ),
+        ):
+            vllm_plugin.install()
+
+    def test_reordered_signature_auto_mode_does_not_install(self) -> None:
+        @contextmanager
+        def reordered(vllm_config, dp_local_rank, local_rank, process_kind):
+            yield
+
+        self.numa_utils.configure_subprocess = reordered  # type: ignore[attr-defined]
+        with (
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
+            self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+        ):
+            vllm_plugin.install()
+
+        self.assertIs(self.numa_utils.configure_subprocess, reordered)
+        self.assertIn("parameter order", "\n".join(captured.output))
 
     def test_forced_generic_path_commits_nodes_before_delegating(self) -> None:
         config = types.SimpleNamespace(
@@ -389,7 +510,9 @@ class VllmPluginTest(unittest.TestCase):
 
         resolver.assert_not_called()
         commit_nodes.assert_not_called()
-        self.assertFalse(hasattr(config.parallel_config, "_kunpeng_affinity_transaction"))
+        self.assertFalse(
+            hasattr(config.parallel_config, "_kunpeng_affinity_transaction")
+        )
         self.assertTrue(
             any(
                 "decision=delegate source=explicit generic_attempted=false" in message
@@ -443,12 +566,14 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.assertRaisesRegex(
-                AffinityIntegrationError,
-                "DEVICE_MAPPING_MISSING",
+            with (
+                self.assertRaisesRegex(
+                    AffinityIntegrationError,
+                    "DEVICE_MAPPING_MISSING",
+                ),
+                self.numa_utils.configure_subprocess(config, 0),
             ):
-                with self.numa_utils.configure_subprocess(config, 0):
-                    pass
+                pass
 
         self.assertIsNone(config.parallel_config.numa_bind_nodes)
         self.assertEqual(self.calls, [])
@@ -476,7 +601,9 @@ class VllmPluginTest(unittest.TestCase):
                 pass
 
         self.assertIsNone(config.parallel_config.numa_bind_nodes)
-        self.assertFalse(hasattr(config.parallel_config, "_kunpeng_affinity_transaction"))
+        self.assertFalse(
+            hasattr(config.parallel_config, "_kunpeng_affinity_transaction")
+        )
         self.assertEqual(self.calls, [(config, 0, None, "worker")])
         self.assertFalse(resolver.call_args.kwargs["force_generic"])
         commit_nodes.assert_not_called()
@@ -518,20 +645,27 @@ class VllmPluginTest(unittest.TestCase):
                 numa_bind_cpus=None,
             )
         )
+        resolution = self.resolution([1], "generic", fingerprint="test-fingerprint")
         with (
             patch.object(vllm_plugin, "_current_platform", return_value=object()),
             patch.object(
                 vllm_plugin,
                 "resolve_automatic_nodes",
-                return_value=self.resolution([1], "generic", fingerprint="test-fingerprint"),
+                return_value=resolution,
             ) as resolver,
-            patch.object(vllm_plugin, "revalidate_visibility"),
             patch(
-                "kunpeng_affinity.adapters.vllm_revalidation.resolve_vllm_visibility_fingerprint",
-                side_effect=lambda *args, **kwargs: config.parallel_config._kunpeng_affinity_transaction[
+                "kunpeng_affinity.adapters.vllm_candidate."
+                "resolve_vllm_visibility_fingerprint",
+                return_value=resolution.visibility_fingerprint,
+            ) as candidate_visibility,
+            patch(
+                "kunpeng_affinity.adapters.vllm_revalidation."
+                "resolve_vllm_visibility_fingerprint",
+                side_effect=lambda *args,
+                **kwargs: config.parallel_config._kunpeng_affinity_transaction[
                     "visibility_fingerprint"
                 ],
-            ),
+            ) as inherited_visibility,
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
             self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
         ):
@@ -542,6 +676,8 @@ class VllmPluginTest(unittest.TestCase):
                 pass
 
         resolver.assert_called_once()
+        candidate_visibility.assert_called_once()
+        inherited_visibility.assert_called_once()
         self.assertEqual(config.parallel_config.numa_bind_nodes, [1])
         self.assertTrue(
             any(
@@ -551,8 +687,8 @@ class VllmPluginTest(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "decision=delegate source=generic generic_attempted=false transaction=reused"
-                in message
+                "decision=delegate source=generic generic_attempted=false "
+                "transaction=reused" in message
                 for message in captured.output
             )
         )
@@ -572,12 +708,14 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.assertRaisesRegex(
-                AffinityIntegrationError,
-                "already in progress",
+            with (
+                self.assertRaisesRegex(
+                    AffinityIntegrationError,
+                    "already in progress",
+                ),
+                self.numa_utils.configure_subprocess(config, 0),
             ):
-                with self.numa_utils.configure_subprocess(config, 0):
-                    pass
+                pass
 
         self.assertIs(
             config.parallel_config._kunpeng_affinity_transaction,
@@ -622,6 +760,7 @@ class VllmPluginTest(unittest.TestCase):
                 os.environ,
                 {"KUNPENG_AFFINITY_PROVIDER": "ascend-sysfs-pci"},
             ),
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
             self.assertRaisesRegex(AffinityIntegrationError, "not registered for vLLM"),
         ):
             vllm_plugin.install()
@@ -697,7 +836,7 @@ class VllmPluginTest(unittest.TestCase):
             get_all_gpu_pci_bus_ids = staticmethod(lambda: {0: "0000:01:00.0"})
 
         generic = Mock(return_value=self.resolution([4], "generic"))
-        self.numa_utils.get_auto_numa_nodes = lambda: None
+        self.numa_utils.get_auto_numa_nodes = lambda: None  # type: ignore[attr-defined]
         with (
             patch(
                 "kunpeng_affinity.adapters.vllm_resolution.provider_registry",
@@ -739,16 +878,25 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.assertLogs(vllm_plugin.logger, level="WARNING") as captured:
-                with self.numa_utils.configure_subprocess(config, 0):
-                    pass
+            with (
+                self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+                self.numa_utils.configure_subprocess(config, 0),
+            ):
+                pass
 
         self.assertIsNone(config.parallel_config.numa_bind_nodes)
         self.assertEqual(self.calls, [])
-        self.assertIn("decision=skip source=generic generic_attempted=true fallback=none", "\n".join(captured.output))
-        self.assertIn("launching without additional binding", "\n".join(captured.output))
+        self.assertIn(
+            "decision=skip source=generic generic_attempted=true fallback=none",
+            "\n".join(captured.output),
+        )
+        self.assertIn(
+            "launching without additional binding", "\n".join(captured.output)
+        )
 
-    def test_auto_failure_preserves_explicit_cpu_policy_through_native_context(self) -> None:
+    def test_auto_failure_preserves_explicit_cpu_policy_through_native_context(
+        self,
+    ) -> None:
         config = types.SimpleNamespace(
             parallel_config=types.SimpleNamespace(
                 numa_bind=True,
@@ -761,19 +909,24 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(
                 vllm_plugin,
                 "resolve_automatic_nodes",
-                side_effect=AffinityDiscoveryError("no trusted BDF", code="DEVICE_MAPPING_MISSING"),
+                side_effect=AffinityDiscoveryError(
+                    "no trusted BDF", code="DEVICE_MAPPING_MISSING"
+                ),
             ),
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.assertLogs(vllm_plugin.logger, level="WARNING") as captured:
-                with self.numa_utils.configure_subprocess(config, 0):
-                    pass
+            with (
+                self.assertLogs(vllm_plugin.logger, level="WARNING") as captured,
+                self.numa_utils.configure_subprocess(config, 0),
+            ):
+                pass
 
         self.assertEqual(self.calls, [(config, 0, None, "worker")])
         self.assertEqual(config.parallel_config.numa_bind_cpus, ["4-7"])
         self.assertIn(
-            "decision=fallback source=generic generic_attempted=true fallback=framework_cpu",
+            "decision=fallback source=generic generic_attempted=true "
+            "fallback=framework_cpu",
             "\n".join(captured.output),
         )
 
@@ -835,9 +988,11 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.assertRaisesRegex(AffinityIntegrationError, "NUMA_UNKNOWN"):
-                with self.numa_utils.configure_subprocess(config, 0):
-                    pass
+            with (
+                self.assertRaisesRegex(AffinityIntegrationError, "NUMA_UNKNOWN"),
+                self.numa_utils.configure_subprocess(config, 0),
+            ):
+                pass
 
         self.assertIsNone(config.parallel_config.numa_bind_nodes)
         self.assertEqual(self.calls, [])
@@ -934,7 +1089,7 @@ class VllmPluginTest(unittest.TestCase):
             raise RuntimeError("numactl execution failed")
             yield
 
-        self.numa_utils.configure_subprocess = failing_original
+        self.numa_utils.configure_subprocess = failing_original  # type: ignore[attr-defined]
         with (
             patch.object(vllm_plugin, "_current_platform", return_value=object()),
             patch.object(
@@ -945,9 +1100,11 @@ class VllmPluginTest(unittest.TestCase):
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
         ):
             vllm_plugin.install()
-            with self.assertRaisesRegex(RuntimeError, "numactl execution failed"):
-                with self.numa_utils.configure_subprocess(config, 0):
-                    pass
+            with (
+                self.assertRaisesRegex(RuntimeError, "numactl execution failed"),
+                self.numa_utils.configure_subprocess(config, 0),
+            ):
+                pass
 
         self.assertIsNone(config.parallel_config.numa_bind_nodes)
 
@@ -955,24 +1112,28 @@ class VllmPluginTest(unittest.TestCase):
         with (
             patch.dict(os.environ, {"KUNPENG_AFFINITY_MODE": "invalid"}),
             patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
+            self.assertRaisesRegex(PluginConfigError, "expected off"),
         ):
-            with self.assertRaisesRegex(PluginConfigError, "expected off"):
-                vllm_plugin.install()
+            vllm_plugin.install()
 
     def test_exact_cpu_policy_is_rejected_before_hook_installation(self) -> None:
         original = self.numa_utils.configure_subprocess
         with (
             patch.dict(os.environ, {"KUNPENG_AFFINITY_CPU_POLICY": "exact"}),
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
             self.assertRaisesRegex(AffinityIntegrationError, "exact CPU policy"),
         ):
             vllm_plugin.install()
 
         self.assertIs(self.numa_utils.configure_subprocess, original)
 
-    def test_unknown_explicit_provider_is_rejected_before_hook_installation(self) -> None:
+    def test_unknown_explicit_provider_is_rejected_before_hook_installation(
+        self,
+    ) -> None:
         original = self.numa_utils.configure_subprocess
         with (
             patch.dict(os.environ, {"KUNPENG_AFFINITY_PROVIDER": "missing"}),
+            patch.object(vllm_plugin, "_vllm_version", return_value="0.23.0"),
             self.assertRaisesRegex(AffinityIntegrationError, "not registered"),
         ):
             vllm_plugin.install()
@@ -1008,12 +1169,12 @@ class VllmPluginTest(unittest.TestCase):
         with (
             patch.dict(os.environ, {"KUNPENG_AFFINITY_MODE": "strict"}),
             patch.object(vllm_plugin, "_vllm_version", return_value="9.9.9"),
-        ):
-            with self.assertRaisesRegex(
+            self.assertRaisesRegex(
                 AffinityIntegrationError,
                 "unsupported vLLM version",
-            ):
-                vllm_plugin.install()
+            ),
+        ):
+            vllm_plugin.install()
 
 
 if __name__ == "__main__":

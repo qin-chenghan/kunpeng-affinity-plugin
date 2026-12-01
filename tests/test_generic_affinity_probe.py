@@ -18,9 +18,13 @@ class GenericAffinityProbeTest(unittest.TestCase):
         (self.root / "devices/system/cpu").mkdir(parents=True)
         (self.root / "devices/system/cpu/online").write_text("0-7", encoding="ascii")
         (self.root / "devices/system/node/node0").mkdir(parents=True)
-        (self.root / "devices/system/node/node0/cpulist").write_text("0-3", encoding="ascii")
+        (self.root / "devices/system/node/node0/cpulist").write_text(
+            "0-3", encoding="ascii"
+        )
         (self.root / "devices/system/node/node1").mkdir(parents=True)
-        (self.root / "devices/system/node/node1/cpulist").write_text("4-7", encoding="ascii")
+        (self.root / "devices/system/node/node1/cpulist").write_text(
+            "4-7", encoding="ascii"
+        )
 
         root_bus = self.root / "devices/pci0000:00"
         endpoint = root_bus / "0000:00:01.0" / "0000:01:00.0"

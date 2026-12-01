@@ -1,12 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Apply one resolved vLLM affinity decision around the native context."""
 
 from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator
+from typing import Any
 
 from kunpeng_affinity.config import PluginMode
 from kunpeng_affinity.core.errors import (
@@ -14,13 +17,12 @@ from kunpeng_affinity.core.errors import (
     AffinityIntegrationError,
 )
 
-
-def _argument(args: tuple[Any, ...], kwargs: dict[str, Any], index: int, name: str, default: Any) -> Any:
-    if name in kwargs:
-        return kwargs[name]
-    if len(args) > index:
-        return args[index]
-    return default
+DEFAULT_PARAMETER_NAMES = (
+    "vllm_config",
+    "local_rank",
+    "dp_local_rank",
+    "process_kind",
+)
 
 
 @dataclass(frozen=True)
@@ -35,15 +37,22 @@ class VllmCall:
     dp_local_rank: int | None
 
     @classmethod
-    def from_invocation(cls, args: tuple[Any, ...], kwargs: dict[str, Any]) -> VllmCall:
-        vllm_config = _argument(args, kwargs, 0, "vllm_config", None)
+    def from_invocation(
+        cls,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        parameter_names: tuple[str, ...] = DEFAULT_PARAMETER_NAMES,
+    ) -> VllmCall:
+        bound = dict(zip(parameter_names, args))
+        bound.update(kwargs)
+        vllm_config = bound.get("vllm_config")
         return cls(
             args=args,
             kwargs=kwargs,
             parallel_config=getattr(vllm_config, "parallel_config", None),
-            local_rank=_argument(args, kwargs, 1, "local_rank", None),
-            dp_local_rank=_argument(args, kwargs, 2, "dp_local_rank", None),
-            process_kind=_argument(args, kwargs, 3, "process_kind", "worker"),
+            local_rank=bound.get("local_rank"),
+            dp_local_rank=bound.get("dp_local_rank"),
+            process_kind=bound.get("process_kind", "worker"),
         )
 
     @property
@@ -75,6 +84,9 @@ def automatic_affinity_context(
 ) -> Iterator[None]:
     """Resolve, commit, and delegate one automatic-affinity subprocess call."""
     platform = platform_factory()
+    resolution: Any | None = None
+    commit: Any | None = None
+    fallback_to_current: bool | None = None
     try:
         resolution = resolver(
             numa_utils,
@@ -92,53 +104,76 @@ def automatic_affinity_context(
             local_rank=call.local_rank,
             dp_local_rank=call.dp_local_rank,
         )
-        if resolution.source == "native":
-            logger.warning(
-                "[kunpeng-affinity] decision=delegate source=native "
-                "generic_attempted=false process_kind=%s local_rank=%s nodes=%s",
-                call.process_kind,
-                call.local_rank,
+        if resolution.source != "native":
+            commit = commit_nodes(
+                call.parallel_config,
                 list(resolution.nodes),
+                visibility_fingerprint=resolution.visibility_fingerprint,
+                snapshot_json=resolution.snapshot_json,
+                requested_provider=resolution.requested_provider,
             )
-            with current(*call.args, **call.kwargs):
-                yield
-            return
-        commit = commit_nodes(
-            call.parallel_config,
-            list(resolution.nodes),
-            visibility_fingerprint=resolution.visibility_fingerprint,
-            snapshot_json=resolution.snapshot_json,
-            requested_provider=resolution.requested_provider,
-        )
     except AffinityDiscoveryError as exc:
         if force_generic or mode is PluginMode.STRICT:
             logger.error(
                 "[kunpeng-affinity] decision=fail source=generic "
-                "generic_attempted=true fallback=none code=%s process_kind=%s local_rank=%s: %s",
+                "generic_attempted=true fallback=none code=%s "
+                "process_kind=%s local_rank=%s: %s",
                 exc.code,
                 call.process_kind,
                 call.local_rank,
                 exc,
             )
             raise strict_failure(exc) from exc
-        if getattr(call.parallel_config, "numa_bind_cpus", None) is not None:
+        fallback_to_current = (
+            getattr(call.parallel_config, "numa_bind_cpus", None) is not None
+        )
+        if fallback_to_current:
             logger.warning(
                 "[kunpeng-affinity] decision=fallback source=generic "
                 "generic_attempted=true fallback=framework_cpu code=%s: %s",
                 exc.code,
                 exc,
             )
+        else:
+            logger.warning(
+                "[kunpeng-affinity] decision=skip source=generic "
+                "generic_attempted=true fallback=none code=%s: %s; "
+                "launching without additional binding",
+                exc.code,
+                exc,
+            )
+
+    # Yield exactly once, outside the discovery try block, so an exception from
+    # the delegated context cannot be mistaken for a discovery failure.
+    if fallback_to_current is not None:
+        if fallback_to_current:
             with current(*call.args, **call.kwargs):
                 yield
-            return
-        logger.warning(
-            "[kunpeng-affinity] decision=skip source=generic "
-            "generic_attempted=true fallback=none code=%s: %s; launching without additional binding",
-            exc.code,
-            exc,
-        )
-        yield
+        else:
+            yield
         return
+
+    if resolution is None:
+        raise AffinityIntegrationError(
+            "automatic affinity resolution produced no result",
+            code="RESOLUTION_CONTRACT_VIOLATION",
+        )
+    if resolution.source == "native":
+        logger.warning(
+            "[kunpeng-affinity] decision=delegate source=native "
+            "generic_attempted=false process_kind=%s local_rank=%s nodes=%s",
+            call.process_kind,
+            call.local_rank,
+            list(resolution.nodes),
+        )
+        with current(*call.args, **call.kwargs):
+            yield
+        return
+    if commit is None:
+        raise AffinityIntegrationError(
+            "generic affinity resolution produced no commit transaction",
+            code="RESOLUTION_CONTRACT_VIOLATION",
+        )
 
     logger.warning(
         "[kunpeng-affinity] selected NUMA nodes=%s source=%s%s",

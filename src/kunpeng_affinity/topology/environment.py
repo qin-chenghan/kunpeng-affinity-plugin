@@ -1,13 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """CLI for validating the topology analyzer against the current Linux host."""
 
 from __future__ import annotations
 
 import argparse
 import os
-import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+
+import regex as re
 
 from kunpeng_affinity.topology.analyzer import analyze_bdf, normalize_bdf
 from kunpeng_affinity.topology.cli import _print_result
@@ -88,8 +91,12 @@ def _print_host_inventory(sysfs_root: Path) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the read-only topology analyzer against this Linux host.")
-    parser.add_argument("--sysfs-root", type=Path, default=Path("/sys"), help="default: /sys")
+    parser = argparse.ArgumentParser(
+        description="Run the read-only topology analyzer against this Linux host."
+    )
+    parser.add_argument(
+        "--sysfs-root", type=Path, default=Path("/sys"), help="default: /sys"
+    )
     parser.add_argument(
         "--bdf",
         action="append",
@@ -126,7 +133,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if not bdfs:
         print("probe_status:  failed")
-        print("diagnostic:    no display-controller or processing-accelerator PCI candidate found")
+        print(
+            "diagnostic:    no display-controller or processing-accelerator "
+            "PCI candidate found"
+        )
         print("diagnostic:    set AFFINITY_BDFS to trusted comma-separated PCI BDFs")
         return 3
 

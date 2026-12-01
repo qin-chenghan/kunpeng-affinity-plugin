@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Stable, framework-neutral models used by providers and adapters."""
 
 from __future__ import annotations
@@ -6,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from kunpeng_affinity.core.errors import PluginContractError
 from kunpeng_affinity.topology.models import AffinityResult
 
 
@@ -28,6 +31,10 @@ class NativeOutcome:
     failure_code: str | None = None
     original_error: Exception | None = None
     evidence: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "nodes", tuple(self.nodes))
+        object.__setattr__(self, "evidence", tuple(self.evidence))
 
 
 class ProbeStatus(str, Enum):
@@ -80,6 +87,9 @@ class DeviceMapping:
     evidence: tuple[str, ...] = ()
     instance_id: str | None = None
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "evidence", tuple(self.evidence))
+
 
 @dataclass(frozen=True)
 class ProbeResult:
@@ -98,8 +108,11 @@ class ProbeResult:
         expected = status is ProbeStatus.MATCH
         if self.supported is None:
             object.__setattr__(self, "supported", expected)
-        elif self.supported is not expected:
-            raise ValueError("ProbeResult supported flag conflicts with status")
+        elif bool(self.supported) != expected:
+            raise PluginContractError(
+                "ProbeResult supported flag conflicts with status",
+                code="PROBE_RESULT_INVALID",
+            )
 
 
 @dataclass(frozen=True)
@@ -126,6 +139,26 @@ class BatchAffinityResult:
     status: BatchStatus = BatchStatus.COMMITTABLE
     snapshot_json: str | None = None
     failure_summary: tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "ordered_results", tuple(self.ordered_results))
+        object.__setattr__(self, "failure_summary", tuple(self.failure_summary))
+        if len(self.ordered_results) > self.expected_device_count:
+            raise PluginContractError(
+                "BatchAffinityResult contains more results than expected devices",
+                code="BATCH_RESULT_INVALID",
+            )
+        status_committable = self.status is BatchStatus.COMMITTABLE
+        if self.committable != status_committable:
+            raise PluginContractError(
+                "BatchAffinityResult committable flag conflicts with status",
+                code="BATCH_RESULT_INVALID",
+            )
+        if self.committable and len(self.ordered_results) != self.expected_device_count:
+            raise PluginContractError(
+                "committable BatchAffinityResult must contain every device result",
+                code="BATCH_RESULT_INVALID",
+            )
 
     @property
     def bindable(self) -> bool:

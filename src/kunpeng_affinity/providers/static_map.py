@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Explicit mapping provider used for deployment configuration and tests."""
 
 from __future__ import annotations
@@ -26,7 +28,8 @@ class StaticMappingProvider:
         missing = [
             context.logical_device_id
             for context in contexts
-            if context.explicit_bdf is None and context.logical_device_id not in self._mapping
+            if context.explicit_bdf is None
+            and context.logical_device_id not in self._mapping
         ]
         if missing:
             return ProbeResult(
@@ -39,10 +42,13 @@ class StaticMappingProvider:
     def map_all(self, contexts: Sequence[DeviceContext]) -> tuple[DeviceMapping, ...]:
         batch = MappingBatch()
         for context in contexts:
-            raw_bdf = context.explicit_bdf or self._mapping.get(context.logical_device_id)
+            raw_bdf = context.explicit_bdf or self._mapping.get(
+                context.logical_device_id
+            )
             if raw_bdf is None:
                 raise DeviceMappingError(
-                    f"no PCI BDF mapping for logical device {context.logical_device_id}",
+                    f"no PCI BDF mapping for logical device "
+                    f"{context.logical_device_id}",
                     code="DEVICE_MAPPING_MISSING",
                 )
             batch.add(

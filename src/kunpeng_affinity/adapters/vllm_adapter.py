@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """vLLM framework adapter for affinity selection and native delegation."""
 
 from __future__ import annotations
@@ -5,9 +7,10 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any, Iterator
+from typing import Any
 
 from kunpeng_affinity.adapters.vllm_commit import (
     commit_vllm_nodes,
@@ -48,7 +51,9 @@ def _ensure_plugin_logging() -> None:
     """Keep plugin diagnostics visible after the framework configures logging."""
     logger.setLevel(logging.WARNING)
     logger.propagate = False
-    if any(getattr(handler, _PLUGIN_HANDLER_MARKER, False) for handler in logger.handlers):
+    if any(
+        getattr(handler, _PLUGIN_HANDLER_MARKER, False) for handler in logger.handlers
+    ):
         return
 
     handler = logging.StreamHandler()
@@ -75,7 +80,9 @@ def _is_supported_vllm_version(detected_version: str) -> bool:
         # Source-only checks may intentionally run without installing package
         # dependencies. Keep the fallback limited to the local-version form.
         prefix = f"{_TARGET_VERSION}+"
-        return detected_version.startswith(prefix) and bool(detected_version.removeprefix(prefix))
+        return detected_version.startswith(prefix) and bool(
+            detected_version.removeprefix(prefix)
+        )
     try:
         parsed = Version(detected_version)
     except InvalidVersion:
@@ -133,10 +140,25 @@ def install(*, mode: PluginMode | None = None) -> None:
     if hasattr(current, _HOOK_MARKER):
         return
 
-    parameters = set(inspect.signature(current).parameters)
-    missing = _REQUIRED_PARAMETERS - parameters
-    if missing:
-        message = "Unsupported vLLM configure_subprocess signature; missing parameters: " + ", ".join(sorted(missing))
+    signature_parameters = list(inspect.signature(current).parameters)
+    missing = _REQUIRED_PARAMETERS - set(signature_parameters)
+    expected_order = ("vllm_config", "local_rank", "dp_local_rank", "process_kind")
+    order_mismatch = (
+        not missing
+        and tuple(signature_parameters[: len(expected_order)]) != expected_order
+    )
+    if missing or order_mismatch:
+        if missing:
+            message = (
+                "Unsupported vLLM configure_subprocess signature; "
+                "missing parameters: " + ", ".join(sorted(missing))
+            )
+        else:
+            message = (
+                "Unsupported vLLM configure_subprocess signature; "
+                f"expected parameter order {expected_order}, got "
+                f"{tuple(signature_parameters[: len(expected_order)])}"
+            )
         if mode is PluginMode.STRICT:
             raise AffinityIntegrationError(
                 message,
@@ -175,6 +197,7 @@ def install(*, mode: PluginMode | None = None) -> None:
         inherited_validator=validate_inherited_vllm_transaction,
         transaction_releaser=release_invalid_vllm_transaction,
         logger=logger,
+        parameter_names=tuple(signature_parameters),
     )
 
     @contextmanager

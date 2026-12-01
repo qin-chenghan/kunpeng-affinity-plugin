@@ -1,12 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from kunpeng_affinity.core.errors import PluginContractError
-from kunpeng_affinity.core.models import BatchStatus, DeviceContext, DeviceMapping
+from kunpeng_affinity.core.errors import (
+    AffinityDiscoveryError,
+    PluginContractError,
+    ProviderSelectionError,
+)
+from kunpeng_affinity.core.models import (
+    BatchAffinityResult,
+    BatchStatus,
+    DeviceContext,
+    DeviceMapping,
+    ProbeResult,
+    ProbeStatus,
+)
 from kunpeng_affinity.policy import GenericAffinityProvider
 from kunpeng_affinity.providers import (
     LinuxContextProvider,
@@ -18,7 +31,7 @@ from kunpeng_affinity.topology.models import ResultStatus
 
 
 class SysfsFixture:
-    def __init__(self, root: Path, node_cpus: dict[int, str], online: str = "0-15"):
+    def __init__(self, root: Path, node_cpus: dict[int, str], online: str):
         self.root = root
         (root / "bus/pci/devices").mkdir(parents=True)
         (root / "devices/system/cpu").mkdir(parents=True)
@@ -41,7 +54,9 @@ class SysfsFixture:
                 "0x030200" if original_index == 0 else "0x060400",
                 encoding="ascii",
             )
-            (path / "numa_node").write_text(str(numa_nodes[original_index]), encoding="ascii")
+            (path / "numa_node").write_text(
+                str(numa_nodes[original_index]), encoding="ascii"
+            )
             real_paths[bdf] = path
             parent = path
         (self.root / "bus/pci/devices" / bdfs[0]).symlink_to(real_paths[bdfs[0]])
@@ -69,12 +84,52 @@ class DeviceContextTest(unittest.TestCase):
         self.assertEqual(device.allowed_cpus, frozenset({1, 2}))
 
 
+class CoreResultModelsTest(unittest.TestCase):
+    def test_probe_result_accepts_truthy_non_bool_supported(self) -> None:
+        result = ProbeResult(
+            provider="test",
+            supported=1,
+            status=ProbeStatus.MATCH,
+        )
+
+        self.assertTrue(result.supported)
+
+    def test_probe_result_rejects_status_conflict(self) -> None:
+        with self.assertRaisesRegex(PluginContractError, "conflicts with status"):
+            ProbeResult(
+                provider="test",
+                supported=True,
+                status=ProbeStatus.NO_MATCH,
+            )
+
+    def test_batch_result_rejects_status_conflict(self) -> None:
+        with self.assertRaisesRegex(PluginContractError, "conflicts with status"):
+            BatchAffinityResult(
+                ordered_results=(),
+                expected_device_count=0,
+                visibility_fingerprint=None,
+                committable=False,
+                status=BatchStatus.COMMITTABLE,
+            )
+
+    def test_batch_result_rejects_incomplete_committable_batch(self) -> None:
+        with self.assertRaisesRegex(PluginContractError, "every device result"):
+            BatchAffinityResult(
+                ordered_results=(),
+                expected_device_count=1,
+                visibility_fingerprint="fp",
+                committable=True,
+            )
+
+
 class ProviderRegistryTest(unittest.TestCase):
     def test_static_provider_preserves_context_order(self) -> None:
         provider = StaticMappingProvider({0: "AB:00.0", 1: "AC:00.0"})
         mappings = provider.map_all((context(1), context(0)))
         self.assertEqual([mapping.logical_device_id for mapping in mappings], [1, 0])
-        self.assertEqual([mapping.pci_bdf for mapping in mappings], ["0000:ac:00.0", "0000:ab:00.0"])
+        self.assertEqual(
+            [mapping.pci_bdf for mapping in mappings], ["0000:ac:00.0", "0000:ab:00.0"]
+        )
 
     def test_registry_rejects_ambiguous_auto_selection(self) -> None:
         first = StaticMappingProvider({0: "01:00.0"})
@@ -133,6 +188,40 @@ class ProviderRegistryTest(unittest.TestCase):
 
         with self.assertRaisesRegex(PluginContractError, "invalid probe result"):
             registry.select((context(0),))
+
+    def test_invalid_context_probe_is_a_contract_error(self) -> None:
+        provider = StaticMappingProvider({0: "01:00.0"})
+        provider.probe = lambda contexts: ProbeResult(
+            provider=provider.name,
+            supported=False,
+            reason="context is not trusted",
+            status=ProbeStatus.INVALID_CONTEXT,
+        )
+        registry = ProviderRegistry((provider,))
+
+        with self.assertRaisesRegex(PluginContractError, "not trusted"):
+            registry.select((context(0),))
+
+    def test_auto_selection_skips_provider_probe_failure(self) -> None:
+        broken = StaticMappingProvider({0: "01:00.0"})
+        broken.name = "broken"
+        broken.probe = Mock(side_effect=RuntimeError("driver unavailable"))
+        healthy = StaticMappingProvider({0: "01:00.0"})
+        healthy.name = "healthy"
+        registry = ProviderRegistry((broken, healthy))
+
+        selected = registry.select((context(0),))
+
+        self.assertIs(selected, healthy)
+
+    def test_requested_provider_probe_failure_is_fatal(self) -> None:
+        broken = StaticMappingProvider({0: "01:00.0"})
+        broken.name = "broken"
+        broken.probe = Mock(side_effect=RuntimeError("driver unavailable"))
+        registry = ProviderRegistry((broken,))
+
+        with self.assertRaisesRegex(ProviderSelectionError, "probe failed"):
+            registry.select((context(0),), requested="broken")
 
 
 class LinuxContextProviderTest(unittest.TestCase):
@@ -223,8 +312,12 @@ class LinuxContextProviderTest(unittest.TestCase):
     def test_probe_rejects_duplicate_bdfs(self) -> None:
         provider = LinuxContextProvider(sysfs_root=self.root)
         contexts = (
-            DeviceContext(framework="test", logical_device_id=0, explicit_bdf="01:00.0"),
-            DeviceContext(framework="test", logical_device_id=1, explicit_bdf="01:00.0"),
+            DeviceContext(
+                framework="test", logical_device_id=0, explicit_bdf="01:00.0"
+            ),
+            DeviceContext(
+                framework="test", logical_device_id=1, explicit_bdf="01:00.0"
+            ),
         )
 
         result = provider.probe(contexts)
@@ -268,7 +361,7 @@ class VllmPlatformProviderTest(unittest.TestCase):
         self.assertIn("get_all_gpu_pci_bus_ids", result.reason or "")
 
     def test_rejects_invalid_platform_bdf(self) -> None:
-        class InvalidPlatform(self.FakePlatform):
+        class InvalidPlatform(self.FakePlatform):  # type: ignore[name-defined]
             @classmethod
             def get_all_gpu_pci_bus_ids(cls):
                 return {0: "not-a-bdf"}
@@ -281,7 +374,7 @@ class VllmPlatformProviderTest(unittest.TestCase):
     def test_selected_mapping_reuses_the_probe_sample_once(self) -> None:
         calls = {"bdf": 0, "physical": 0}
 
-        class CountingPlatform(self.FakePlatform):
+        class CountingPlatform(self.FakePlatform):  # type: ignore[name-defined]
             @classmethod
             def get_all_gpu_pci_bus_ids(cls):
                 calls["bdf"] += 1
@@ -320,8 +413,12 @@ class GenericAffinityProviderTest(unittest.TestCase):
         )
         result = resolver.resolve_all((context(1), context(0)))
         self.assertTrue(result.committable)
-        self.assertEqual([item.context.logical_device_id for item in result.ordered_results], [1, 0])
-        self.assertEqual([item.affinity.numa_node for item in result.ordered_results], [1, 0])
+        self.assertEqual(
+            [item.context.logical_device_id for item in result.ordered_results], [1, 0]
+        )
+        self.assertEqual(
+            [item.affinity.numa_node for item in result.ordered_results], [1, 0]
+        )
         self.assertEqual(
             [item.affinity.status for item in result.ordered_results],
             [ResultStatus.SUCCESS, ResultStatus.SUCCESS],
@@ -329,7 +426,7 @@ class GenericAffinityProviderTest(unittest.TestCase):
 
     def test_resolves_context_bdf_through_linux_provider(self) -> None:
         resolver = GenericAffinityProvider(
-            LinuxContextProvider(),
+            LinuxContextProvider(sysfs_root=self.root),
             sysfs_root=self.root,
             allowed_cpus=set(range(8)),
         )
@@ -444,7 +541,9 @@ class GenericAffinityProviderTest(unittest.TestCase):
             allowed_cpus=set(range(8)),
         )
 
-        result = resolver.resolve_all((DeviceContext(framework="test", logical_device_id=0),))
+        result = resolver.resolve_all(
+            (DeviceContext(framework="test", logical_device_id=0),)
+        )
 
         self.assertTrue(result.committable)
         self.assertIsNotNone(result.visibility_fingerprint)
@@ -486,6 +585,22 @@ class GenericAffinityProviderTest(unittest.TestCase):
             second.visibility_fingerprint,
         )
 
+    def test_reserved_snapshot_metadata_cannot_be_overridden(self) -> None:
+        batch = GenericAffinityProvider(
+            StaticMappingProvider({0: "01:00.0"}),
+            sysfs_root=self.root,
+            allowed_cpus={0, 1, 2, 3},
+            snapshot_metadata={
+                "provider": "spoofed",
+                "contract_version": "0",
+            },
+        ).resolve_all((context(0),))
+
+        self.assertIsNotNone(batch.snapshot_json)
+        self.assertIn('"provider":"static"', batch.snapshot_json or "")
+        self.assertIn('"contract_version":"1"', batch.snapshot_json or "")
+        self.assertNotIn('"provider":"spoofed"', batch.snapshot_json or "")
+
     def test_undeclared_mapper_failure_is_a_contract_error(self) -> None:
         class BrokenMapper(StaticMappingProvider):
             def map_all(self, contexts):
@@ -499,6 +614,27 @@ class GenericAffinityProviderTest(unittest.TestCase):
 
         with self.assertRaisesRegex(PluginContractError, "violated its contract"):
             resolver.resolve_all((context(0),))
+
+    def test_topology_discovery_failure_is_aggregated(self) -> None:
+        resolver = GenericAffinityProvider(
+            StaticMappingProvider({0: "01:00.0", 1: "02:00.0"}),
+            sysfs_root=self.root,
+            allowed_cpus=set(range(8)),
+        )
+
+        with patch(
+            "kunpeng_affinity.policy.batch.analyze_bdf",
+            side_effect=AffinityDiscoveryError(
+                "sysfs disappeared",
+                code="SYSFS_UNAVAILABLE",
+            ),
+        ):
+            batch = resolver.resolve_all((context(0), context(1)))
+
+        self.assertFalse(batch.committable)
+        self.assertEqual(batch.status, BatchStatus.TOPOLOGY_FAILED)
+        self.assertEqual(len(batch.failure_summary), 2)
+        self.assertIn("SYSFS_UNAVAILABLE", batch.failure_summary[0])
 
     def test_undeclared_topology_failure_is_a_contract_error(self) -> None:
         resolver = GenericAffinityProvider(

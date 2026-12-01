@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Framework-neutral BDF provider backed by explicit Linux context facts."""
 
 from __future__ import annotations

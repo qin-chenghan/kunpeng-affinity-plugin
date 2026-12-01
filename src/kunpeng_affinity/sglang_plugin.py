@@ -57,7 +57,8 @@ def _validate_hook_signature(target: Any) -> None:
     missing = _REQUIRED_HOOK_PARAMETERS - parameters
     if missing:
         raise AffinityIntegrationError(
-            "Unsupported SGLang NUMA query signature; missing parameters: " + ", ".join(sorted(missing)),
+            "Unsupported SGLang NUMA query signature; missing parameters: "
+            + ", ".join(sorted(missing)),
             code="HOOK_SIGNATURE_MISMATCH",
         )
 
@@ -67,7 +68,9 @@ def _unsupported_generic_call_site(server_args: Any) -> str | None:
         return "SGLang Ray NUMA fallback is not validated"
     dp_size = getattr(server_args, "dp_size", 1)
     if isinstance(dp_size, int) and not isinstance(dp_size, bool) and dp_size > 1:
-        return f"SGLang data-parallel NUMA fallback is not validated (dp_size={dp_size})"
+        return (
+            f"SGLang data-parallel NUMA fallback is not validated (dp_size={dp_size})"
+        )
     if _env_bool("SGLANG_SET_CPU_AFFINITY", default=False):
         return "SGLANG_SET_CPU_AFFINITY would overwrite the NUMA-derived CPU affinity"
     return None
@@ -137,12 +140,18 @@ def _classify_native_node(
             return NativeOutcome(
                 status=NativeStatus.PRESERVE_NATIVE,
                 failure_code="NATIVE_RESULT_EMPTY",
-                evidence=("SGLang returned no node; Runtime Provider coverage has not yet been proven",),
+                evidence=(
+                    "SGLang returned no node; Runtime Provider coverage has "
+                    "not yet been proven",
+                ),
             )
         return NativeOutcome(
             status=NativeStatus.FALLBACK_ALLOWED,
             failure_code="NATIVE_QUERY_UNAVAILABLE",
-            evidence=(f"SGLang returned no node and Runtime Provider {provider!r} proved a complete candidate result",),
+            evidence=(
+                f"SGLang returned no node and Runtime Provider {provider!r} "
+                "proved a complete candidate result",
+            ),
         )
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return NativeOutcome(
@@ -153,7 +162,9 @@ def _classify_native_node(
     return NativeOutcome(status=NativeStatus.VALID, nodes=(value,))
 
 
-def _around_numa_query(original: Any, server_args: Any, gpu_id: int, *, mode: PluginMode, provider: str) -> int | None:
+def _around_numa_query(
+    original: Any, server_args: Any, gpu_id: int, *, mode: PluginMode, provider: str
+) -> int | None:
     """Keep explicit/native SGLang results and add only a fallback."""
     # Preserve an explicit node list and SGLang's own disabled behavior.
     if getattr(server_args, "numa_node", None) is not None:
@@ -161,7 +172,7 @@ def _around_numa_query(original: Any, server_args: Any, gpu_id: int, *, mode: Pl
             "[kunpeng-affinity] decision=delegate source=explicit "
             "generic_attempted=false gpu=%s node=%s",
             gpu_id,
-            getattr(server_args, "numa_node"),
+            server_args.numa_node,
         )
         return original(server_args, gpu_id)
     if not _env_bool("SGLANG_AUTO_NUMA_BIND"):
@@ -317,7 +328,8 @@ def register() -> None:
     HookRegistry.register(_HOOK_TARGET, hook, HookType.AROUND)
     setattr(register, _HOOK_MARKER, True)
     logger.warning(
-        "[kunpeng-affinity] registered SGLang NUMA query hook version=%s mode=%s provider=%s; "
+        "[kunpeng-affinity] registered SGLang NUMA query hook version=%s "
+        "mode=%s provider=%s; "
         "SGLang confirms application with its Applied hook log",
         detected_version,
         mode.value,

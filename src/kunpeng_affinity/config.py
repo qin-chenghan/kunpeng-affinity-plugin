@@ -1,15 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Immutable plugin configuration with environment-over-file precedence."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, TypeVar
+
+import regex as re
 
 from kunpeng_affinity.core.errors import PluginConfigError
 
@@ -68,7 +71,13 @@ def _config_path(environ: Mapping[str, str]) -> Path | None:
     raw_path = environ.get(_CONFIG_FILE_ENV)
     if raw_path is None or not raw_path.strip():
         return None
-    return Path(raw_path).expanduser()
+    try:
+        return Path(raw_path).expanduser()
+    except RuntimeError as exc:
+        raise PluginConfigError(
+            f"cannot resolve plugin configuration path {raw_path!r}: {exc}",
+            code="CONFIG_FILE_PATH_INVALID",
+        ) from exc
 
 
 def _read_config_file(path: Path | None) -> dict[str, Any]:
@@ -178,6 +187,8 @@ def load_plugin_config(environ: Mapping[str, str] | None = None) -> PluginConfig
         mode=_mode_value(values["mode"]),
         provider=provider,
         cpu_policy=_enum_value("cpu_policy", values["cpu_policy"], CpuPolicy),
-        diagnostic_level=_enum_value("diagnostic_level", values["diagnostic_level"], DiagnosticLevel),
+        diagnostic_level=_enum_value(
+            "diagnostic_level", values["diagnostic_level"], DiagnosticLevel
+        ),
         config_file=path,
     )

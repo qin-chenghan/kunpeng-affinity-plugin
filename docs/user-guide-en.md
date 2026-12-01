@@ -35,7 +35,7 @@ Perform all checks and installation steps inside the container or Python environ
 
 - A Linux system with multiple NUMA nodes. A single-node system has no automatic NUMA optimization target.
 - Python 3.10 or later.
-- Python package `packaging>=21`.
+- Python packages `packaging>=21` and `regex`.
 - A supported vLLM or SGLang installation, plus the device driver, Runtime, and framework extension required by that accelerator.
 - Readable PCI, NUMA, and CPU sysfs information.
 - Loadable and usable `libnuma.so` or `libnuma.so.1`.
@@ -93,7 +93,7 @@ For source development or on-site debugging that requires an editable installati
 <python> -m pip install --no-deps --no-build-isolation -e .
 ```
 
-`--no-deps` does not install missing dependencies. Verify Python, `packaging`, the framework, and system NUMA components before installation.
+`--no-deps` does not install missing dependencies. Verify Python, `packaging`, `regex`, the framework, and system NUMA components before installation.
 
 ### 4.2 Verify Package Installation
 

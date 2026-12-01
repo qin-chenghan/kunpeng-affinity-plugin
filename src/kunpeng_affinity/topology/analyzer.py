@@ -1,11 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Read-only Linux sysfs PCIe/NUMA topology analyzer."""
 
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
+
+import regex as re
 
 from kunpeng_affinity.topology.cpulist import CpuListError, parse_cpulist
 from kunpeng_affinity.topology.models import (
@@ -42,8 +45,14 @@ def normalize_bdf(value: str) -> str:
     raw_domain = match.group("domain") or "0000"
     domain_number = int(raw_domain, 16)
     if domain_number > 0xFFFF:
-        raise ValueError(f"PCI domain {raw_domain!r} cannot be represented by Linux dddd:bb:ss.f sysfs names")
-    return f"{domain_number:04x}:{match.group('bus').lower()}:{match.group('slot').lower()}.{match.group('function')}"
+        raise ValueError(
+            f"PCI domain {raw_domain!r} cannot be represented by Linux "
+            "dddd:bb:ss.f sysfs names"
+        )
+    bus = match.group("bus").lower()
+    slot = match.group("slot").lower()
+    function = match.group("function")
+    return f"{domain_number:04x}:{bus}:{slot}.{function}"
 
 
 def _read_optional(path: Path) -> str | None:
@@ -95,19 +104,32 @@ def _collect_path(sysfs_root: Path, bdf: str) -> _PathData:
     try:
         endpoint = device_link.resolve(strict=True)
     except (FileNotFoundError, RuntimeError, OSError) as exc:
-        raise TopologyError(f"PCI device {bdf} is not resolvable at {device_link}") from exc
+        raise TopologyError(
+            f"PCI device {bdf} is not resolvable at {device_link}"
+        ) from exc
 
-    devices_root = (sysfs_root / "devices").resolve(strict=True)
+    try:
+        devices_root = (sysfs_root / "devices").resolve(strict=True)
+    except (FileNotFoundError, RuntimeError, OSError) as exc:
+        raise TopologyError(
+            f"sysfs devices tree is not resolvable at {sysfs_root / 'devices'}"
+        ) from exc
     try:
         endpoint.relative_to(devices_root)
     except ValueError as exc:
-        raise TopologyError(f"PCI device {bdf} resolves outside {devices_root}: {endpoint}") from exc
+        raise TopologyError(
+            f"PCI device {bdf} resolves outside {devices_root}: {endpoint}"
+        ) from exc
     try:
         endpoint_bdf = normalize_bdf(endpoint.name)
     except ValueError as exc:
-        raise TopologyError(f"PCI link target is not a function path: {endpoint}") from exc
+        raise TopologyError(
+            f"PCI link target is not a function path: {endpoint}"
+        ) from exc
     if endpoint_bdf != bdf:
-        raise TopologyError(f"PCI link {device_link} resolves to mismatched function {endpoint_bdf}")
+        raise TopologyError(
+            f"PCI link {device_link} resolves to mismatched function {endpoint_bdf}"
+        )
 
     records: list[tuple[str, Path, str | None, int | None]] = []
     current = endpoint
@@ -115,7 +137,9 @@ def _collect_path(sysfs_root: Path, bdf: str) -> _PathData:
         try:
             current_bdf = normalize_bdf(current.name)
         except ValueError as exc:
-            raise TopologyError(f"PCI parent chain is incomplete before root bus: {current}") from exc
+            raise TopologyError(
+                f"PCI parent chain is incomplete before root bus: {current}"
+            ) from exc
         records.append(
             (
                 current_bdf,
@@ -131,7 +155,9 @@ def _collect_path(sysfs_root: Path, bdf: str) -> _PathData:
         try:
             parent.relative_to(devices_root)
         except ValueError as exc:
-            raise TopologyError(f"PCI parent chain leaves sysfs devices tree at {parent}") from exc
+            raise TopologyError(
+                f"PCI parent chain leaves sysfs devices tree at {parent}"
+            ) from exc
         current = parent
 
     nodes = tuple(
@@ -155,7 +181,9 @@ def _node_inventory(sysfs_root: Path) -> dict[int, frozenset[int]]:
     try:
         paths = tuple(node_root.glob("node[0-9]*"))
     except OSError as exc:
-        raise TopologyError(f"cannot enumerate NUMA nodes at {node_root}: {exc}") from exc
+        raise TopologyError(
+            f"cannot enumerate NUMA nodes at {node_root}: {exc}"
+        ) from exc
     for path in paths:
         suffix = path.name.removeprefix("node")
         if not suffix.isdigit():
@@ -179,20 +207,30 @@ def _resolve_numa(
             continue
         if path_node.numa_node not in inventory:
             raise TopologyError(
-                f"{path_node.bdf} references NUMA node {path_node.numa_node}, but that node is missing or has no CPUs"
+                f"{path_node.bdf} references NUMA node {path_node.numa_node}, "
+                "but that node is missing or has no CPUs"
             )
         source = "endpoint" if index == 0 else f"ancestor:{path_node.bdf}"
         candidates.append((path_node.numa_node, source))
 
-    local_cpus = _read_cpulist(path_data.real_endpoint / "local_cpulist", required=False)
+    local_cpus = _read_cpulist(
+        path_data.real_endpoint / "local_cpulist", required=False
+    )
     if local_cpus:
-        matching_nodes = [node for node, node_cpus in inventory.items() if local_cpus <= node_cpus]
+        matching_nodes = [
+            node for node, node_cpus in inventory.items() if local_cpus <= node_cpus
+        ]
         if len(matching_nodes) == 1:
             candidates.append((matching_nodes[0], "endpoint:local_cpulist"))
         elif not matching_nodes:
-            raise TopologyError("endpoint local_cpulist is not contained in any single NUMA node")
+            raise TopologyError(
+                "endpoint local_cpulist is not contained in any single NUMA node"
+            )
         else:
-            diagnostics.append("endpoint local_cpulist matches multiple NUMA nodes and is not used as unique evidence")
+            diagnostics.append(
+                "endpoint local_cpulist matches multiple NUMA nodes and is "
+                "not used as unique evidence"
+            )
 
     if not candidates:
         return None, None, tuple(diagnostics)
@@ -230,6 +268,7 @@ def _result(
     online_cpus: frozenset[int] = frozenset(),
     allowed_cpus: frozenset[int] = frozenset(),
     target_cpus: frozenset[int] = frozenset(),
+    cpu_source: str | None = None,
 ) -> AffinityResult:
     return AffinityResult(
         input_bdf=input_bdf,
@@ -245,7 +284,7 @@ def _result(
         online_cpus=online_cpus,
         allowed_cpus=allowed_cpus,
         target_cpus=target_cpus,
-        cpu_source=("node cpulist intersect online CPUs intersect current affinity" if target_cpus else None),
+        cpu_source=cpu_source if target_cpus else None,
         diagnostics=diagnostics,
     )
 
@@ -267,6 +306,11 @@ def analyze_bdf(
     node_cpus: frozenset[int] = frozenset()
     online_cpus: frozenset[int] = frozenset()
     effective_allowed: frozenset[int] = frozenset()
+    allowed_source = (
+        "caller-provided allowed CPU set"
+        if allowed_cpus is not None
+        else "current affinity"
+    )
     failure_code = "TOPOLOGY_INVALID"
     try:
         # Resolve the PCI path and prove a unique NUMA node before reading CPU sets.
@@ -286,7 +330,8 @@ def analyze_bdf(
                 status=ResultStatus.FAILED,
                 failure_code="NUMA_UNKNOWN",
                 path_data=path_data,
-                diagnostics=diagnostics + ("NUMA node could not be proven from PCI sysfs",),
+                diagnostics=diagnostics
+                + ("NUMA node could not be proven from PCI sysfs",),
             )
 
         # Restrict the suggested CPUs to CPUs that are online and allowed here.
@@ -298,12 +343,18 @@ def analyze_bdf(
         assert online_cpus is not None
         if not online_cpus:
             raise TopologyError("online CPU list is empty")
-        effective_allowed = frozenset(allowed_cpus) if allowed_cpus is not None else _current_allowed_cpus()
+        effective_allowed = (
+            frozenset(allowed_cpus)
+            if allowed_cpus is not None
+            else _current_allowed_cpus()
+        )
         if not effective_allowed:
             raise TopologyError("current process CPU affinity is empty")
         target = node_cpus & online_cpus & effective_allowed
         if not target:
-            raise TopologyError(f"NUMA node {numa_node} has no CPUs in the online and allowed sets")
+            raise TopologyError(
+                f"NUMA node {numa_node} has no CPUs in the online and allowed sets"
+            )
         return _result(
             input_bdf=bdf,
             normalized_bdf=normalized,
@@ -317,8 +368,11 @@ def analyze_bdf(
             online_cpus=online_cpus,
             allowed_cpus=effective_allowed,
             target_cpus=target,
+            cpu_source=(
+                "node cpulist intersect online CPUs intersect " + allowed_source
+            ),
         )
-    except (TopologyError, ValueError) as exc:
+    except (TopologyError, ValueError, OSError) as exc:
         return _result(
             input_bdf=bdf,
             normalized_bdf=normalized,

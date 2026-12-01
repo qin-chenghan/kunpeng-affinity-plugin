@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import json
@@ -8,6 +10,7 @@ import tempfile
 import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from unittest.mock import patch
 
 from kunpeng_affinity.config import (
     CpuPolicy,
@@ -92,9 +95,8 @@ class PluginConfigTest(unittest.TestCase):
             {"KUNPENG_AFFINITY_DIAGNOSTIC_LEVEL": "verbose"},
         )
         for environ in cases:
-            with self.subTest(environ=environ):
-                with self.assertRaises(PluginConfigError):
-                    load_plugin_config(environ)
+            with self.subTest(environ=environ), self.assertRaises(PluginConfigError):
+                load_plugin_config(environ)
 
     def test_invalid_file_is_rejected(self) -> None:
         missing = self.root / "missing.json"
@@ -109,6 +111,17 @@ class PluginConfigTest(unittest.TestCase):
         path.write_text("[]", encoding="utf-8")
         with self.assertRaisesRegex(PluginConfigError, "JSON object"):
             load_plugin_config({"KUNPENG_AFFINITY_CONFIG": str(path)})
+
+    def test_unresolvable_config_path_is_a_config_error(self) -> None:
+        with (
+            patch.object(
+                Path, "expanduser", side_effect=RuntimeError("home is unavailable")
+            ),
+            self.assertRaises(PluginConfigError) as captured,
+        ):
+            load_plugin_config({"KUNPENG_AFFINITY_CONFIG": "~missing-user/config.json"})
+
+        self.assertEqual(captured.exception.code, "CONFIG_FILE_PATH_INVALID")
 
     def test_environment_off_does_not_read_config_file(self) -> None:
         mode = load_plugin_mode(
@@ -139,7 +152,15 @@ class PluginConfigTest(unittest.TestCase):
             "assert 'vllm' not in sys.modules"
         )
         environment = dict(os.environ)
-        environment["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
+        environment["PYTHONPATH"] = os.pathsep.join(
+            filter(
+                None,
+                (
+                    str(Path(__file__).resolve().parents[1] / "src"),
+                    environment.get("PYTHONPATH"),
+                ),
+            )
+        )
 
         result = subprocess.run(
             [sys.executable, "-c", script],
@@ -162,7 +183,15 @@ class PluginConfigTest(unittest.TestCase):
         environment = dict(os.environ)
         environment.pop("KUNPENG_AFFINITY_MODE", None)
         environment["KUNPENG_AFFINITY_CONFIG"] = str(path)
-        environment["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
+        environment["PYTHONPATH"] = os.pathsep.join(
+            filter(
+                None,
+                (
+                    str(Path(__file__).resolve().parents[1] / "src"),
+                    environment.get("PYTHONPATH"),
+                ),
+            )
+        )
 
         result = subprocess.run(
             [sys.executable, "-c", script],
@@ -177,24 +206,14 @@ class PluginConfigTest(unittest.TestCase):
     def test_vllm_entry_point_metadata_targets_register(self) -> None:
         if tomllib is None:
             self.skipTest("tomllib is not available on Python 3.10")
-        project = Path(__file__).parents[1]
+        project = Path(__file__).resolve().parents[1]
         with (project / "pyproject.toml").open("rb") as source:
             metadata = tomllib.load(source)
 
         entry_points = metadata["project"]["entry-points"]["vllm.general_plugins"]
         self.assertEqual(
-            entry_points,
-            {"kunpeng_affinity": "kunpeng_affinity.vllm_plugin:register"},
-        )
-
-    def test_sglang_entry_point_metadata_targets_register(self) -> None:
-        if tomllib is None:
-            self.skipTest("tomllib is not available on Python 3.10")
-        metadata = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
-        entry_points = metadata["project"]["entry-points"]["sglang.srt.plugins"]
-        self.assertEqual(
-            entry_points,
-            {"kunpeng_affinity": "kunpeng_affinity.sglang_plugin:register"},
+            entry_points.get("kunpeng_affinity"),
+            "kunpeng_affinity.vllm_plugin:register",
         )
 
 

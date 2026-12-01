@@ -1,9 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Resolve vLLM native or generic NUMA affinity candidates."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from kunpeng_affinity.adapters import vllm_candidate
@@ -63,9 +66,11 @@ def resolve_generic_nodes(
     process_kind: str,
     local_rank: int | None,
     dp_local_rank: int | None,
+    sysfs_root: Path | str | None = None,
 ) -> AutomaticAffinityResolution:
     """Resolve a complete generic NUMA result through the provider pipeline."""
-    check_vllm_generic_eligibility(numa_utils)
+    root_options = {} if sysfs_root is None else {"sysfs_root": sysfs_root}
+    check_vllm_generic_eligibility(numa_utils, **root_options)
 
     # Resolve every visible device as one batch so a partial result cannot be used.
     batch = vllm_candidate.resolve_vllm_generic_affinity(
@@ -75,6 +80,7 @@ def resolve_generic_nodes(
         process_kind=process_kind,
         local_rank=local_rank,
         dp_local_rank=dp_local_rank,
+        **root_options,
     )
     if not batch.committable:
         summary = "; ".join(batch.failure_summary) or "incomplete topology result"
@@ -106,6 +112,7 @@ def resolve_automatic_nodes(
     process_kind: str = "worker",
     local_rank: int | None = None,
     dp_local_rank: int | None = None,
+    sysfs_root: Path | str | None = None,
 ) -> AutomaticAffinityResolution:
     """Select native NUMA results or resolve a complete generic candidate."""
     if not force_generic:
@@ -129,7 +136,8 @@ def resolve_automatic_nodes(
                 requested_provider=requested_provider,
             )
         logger.warning(
-            "[kunpeng-affinity] native NUMA result unavailable code=%s; trying generic Linux topology",
+            "[kunpeng-affinity] native NUMA result unavailable code=%s; "
+            "trying generic Linux topology",
             outcome.failure_code,
         )
 
@@ -144,6 +152,7 @@ def resolve_automatic_nodes(
         process_kind=process_kind,
         local_rank=local_rank,
         dp_local_rank=dp_local_rank,
+        sysfs_root=sysfs_root,
     )
 
 

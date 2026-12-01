@@ -1,8 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """All-or-nothing batch resolution on top of the Linux topology analyzer."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +92,9 @@ class GenericAffinityProvider:
             )
         # Reject contexts that already disagree about the visible device set.
         fingerprints = {
-            context.visibility_fingerprint for context in ordered_contexts if context.visibility_fingerprint is not None
+            context.visibility_fingerprint
+            for context in ordered_contexts
+            if context.visibility_fingerprint is not None
         }
         if len(fingerprints) > 1:
             return _failed_batch(
@@ -102,7 +107,9 @@ class GenericAffinityProvider:
             mapper = self.mapper
             if mapper is None:
                 try:
-                    mapper = self.registry.select(ordered_contexts, requested=self.requested_provider)
+                    mapper = self.registry.select(
+                        ordered_contexts, requested=self.requested_provider
+                    )
                 except ProviderSelectionError as exc:
                     return _failed_batch(
                         len(ordered_contexts),
@@ -112,7 +119,11 @@ class GenericAffinityProvider:
                         f"{exc.code}: {exc}",
                         fingerprint,
                     )
-            assert mapper is not None
+            if mapper is None:
+                raise PluginContractError(
+                    "provider registry returned no mapper",
+                    code="MAPPER_UNAVAILABLE",
+                )
             # Obtain and validate one ordered mapping before touching sysfs.
             mappings, mapping_digest = self.mapping_snapshot(
                 ordered_contexts, mapper=mapper
@@ -141,12 +152,23 @@ class GenericAffinityProvider:
                     allowed_cpus=self.allowed_cpus,
                     mapping_source=mapping.source,
                 )
+            except (AffinityDiscoveryError, OSError) as exc:
+                # Environment failures are a normal batch failure, not a
+                # violation of the analyzer's result contract.
+                failures.append(
+                    f"logical device {context.logical_device_id}: "
+                    f"{getattr(exc, 'code', 'TOPOLOGY_FAILED')}: {exc}"
+                )
+                failure_statuses.append(BatchStatus.TOPOLOGY_FAILED)
+                continue
             except Exception as exc:
                 raise PluginContractError(
                     "topology analyzer violated its result contract",
                     code="TOPOLOGY_CONTRACT_VIOLATION",
                 ) from exc
-            resolutions.append(DeviceResolution(context=context, mapping=mapping, affinity=affinity))
+            resolutions.append(
+                DeviceResolution(context=context, mapping=mapping, affinity=affinity)
+            )
             if not affinity.bindable:
                 failures.append(
                     f"logical device {context.logical_device_id}: "
@@ -163,7 +185,9 @@ class GenericAffinityProvider:
         committable = len(resolutions) == len(ordered_contexts) and not failures
         if committable:
             status = BatchStatus.COMMITTABLE
-        elif failure_statuses and all(item is BatchStatus.CPUSET_FAILED for item in failure_statuses):
+        elif failure_statuses and all(
+            item is BatchStatus.CPUSET_FAILED for item in failure_statuses
+        ):
             status = BatchStatus.CPUSET_FAILED
         else:
             status = BatchStatus.TOPOLOGY_FAILED
@@ -172,9 +196,9 @@ class GenericAffinityProvider:
                 mappings,
                 tuple(resolutions),
                 metadata={
+                    **self.snapshot_metadata,
                     "provider": mapper.name,
                     "contract_version": "1",
-                    **self.snapshot_metadata,
                 },
             )
             result_fingerprint = serialized_snapshot_fingerprint(snapshot_json)
@@ -205,7 +229,9 @@ class GenericAffinityProvider:
             )
         try:
             raw_mappings = active_mapper.map_all(ordered_contexts)
-            mappings = tuple(self._canonicalize_mapping(mapping) for mapping in raw_mappings)
+            mappings = tuple(
+                self._canonicalize_mapping(mapping) for mapping in raw_mappings
+            )
         except (AffinityDiscoveryError, PluginContractError):
             raise
         except Exception as exc:
@@ -232,14 +258,7 @@ class GenericAffinityProvider:
             ) from exc
         if bdf == mapping.pci_bdf:
             return mapping
-        return DeviceMapping(
-            logical_device_id=mapping.logical_device_id,
-            pci_bdf=bdf,
-            source=mapping.source,
-            physical_device_id=mapping.physical_device_id,
-            evidence=mapping.evidence,
-            instance_id=mapping.instance_id,
-        )
+        return replace(mapping, pci_bdf=bdf)
 
     def _validate_mappings(
         self,
@@ -250,7 +269,8 @@ class GenericAffinityProvider:
     ) -> None:
         if len(mappings) != len(contexts):
             raise DeviceMappingError(
-                f"provider returned {len(mappings)} mappings for {len(contexts)} devices",
+                f"provider returned {len(mappings)} mappings "
+                f"for {len(contexts)} devices",
                 code="DEVICE_COUNT_MISMATCH",
             )
         expected_ids = tuple(context.logical_device_id for context in contexts)

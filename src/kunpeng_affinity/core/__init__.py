@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Framework-independent affinity domain models and errors."""
 
 from kunpeng_affinity.core.identity import (

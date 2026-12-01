@@ -45,7 +45,8 @@ class IluvatarValidationSuiteTest(unittest.TestCase):
             script,
         )
         self.assertIn(
-            "decision=delegate source=generic generic_attempted=false transaction=reused",
+            "decision=delegate source=generic generic_attempted=false "
+            "transaction=reused",
             script,
         )
         self.assertNotIn(

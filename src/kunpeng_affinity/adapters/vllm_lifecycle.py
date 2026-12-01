@@ -1,15 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """vLLM subprocess lifecycle and affinity transaction orchestration."""
 
 from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator
+from typing import Any
 
 from kunpeng_affinity.adapters.vllm_contract import TRANSACTION_MARKER
 from kunpeng_affinity.adapters.vllm_execution import (
+    DEFAULT_PARAMETER_NAMES,
     VllmCall,
     automatic_affinity_context,
     strict_failure,
@@ -46,12 +50,14 @@ class VllmAffinityAdapter:
     inherited_validator: Callable[..., None]
     transaction_releaser: Callable[[Any], None]
     logger: logging.Logger
+    parameter_names: tuple[str, ...] = DEFAULT_PARAMETER_NAMES
 
     @contextmanager
     def configure_subprocess(self, *args: Any, **kwargs: Any) -> Iterator[None]:
-        call = VllmCall.from_invocation(args, kwargs)
+        call = VllmCall.from_invocation(args, kwargs, self.parameter_names)
         self.logger.warning(
-            "[kunpeng-affinity] pid=%s vllm=%s process_kind=%s local_rank=%s dp_local_rank=%s numa_bind=%s",
+            "[kunpeng-affinity] pid=%s vllm=%s process_kind=%s local_rank=%s "
+            "dp_local_rank=%s numa_bind=%s",
             os.getpid(),
             self.detected_version,
             call.process_kind,
@@ -86,7 +92,9 @@ class VllmAffinityAdapter:
                 self.transaction_releaser(call.parallel_config)
             else:
                 marker = getattr(call.parallel_config, TRANSACTION_MARKER)
-                written = marker.get("written_nodes") if isinstance(marker, dict) else None
+                written = (
+                    marker.get("written_nodes") if isinstance(marker, dict) else None
+                )
                 self.logger.warning(
                     "[kunpeng-affinity] decision=delegate source=generic "
                     "generic_attempted=false transaction=reused process_kind=%s "
@@ -99,13 +107,16 @@ class VllmAffinityAdapter:
                 yield
             return
 
-        if call.numa_bind and getattr(call.parallel_config, "numa_bind_nodes", None) is not None:
+        if (
+            call.numa_bind
+            and getattr(call.parallel_config, "numa_bind_nodes", None) is not None
+        ):
             self.logger.warning(
                 "[kunpeng-affinity] decision=delegate source=explicit "
                 "generic_attempted=false process_kind=%s local_rank=%s nodes=%s",
                 call.process_kind,
                 call.local_rank,
-                getattr(call.parallel_config, "numa_bind_nodes"),
+                call.parallel_config.numa_bind_nodes,
             )
 
         if should_resolve(call.parallel_config, call.process_kind):

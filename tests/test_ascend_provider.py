@@ -33,7 +33,10 @@ class AscendSysfsProviderTest(unittest.TestCase):
         self.tempdir.cleanup()
 
     def contexts(self, count: int = 2) -> tuple[DeviceContext, ...]:
-        return tuple(DeviceContext(framework="vllm", logical_device_id=index) for index in range(count))
+        return tuple(
+            DeviceContext(framework="vllm", logical_device_id=index)
+            for index in range(count)
+        )
 
     def test_maps_non_contiguous_visible_ids_without_runtime_import(self) -> None:
         provider = AscendSysfsProvider(

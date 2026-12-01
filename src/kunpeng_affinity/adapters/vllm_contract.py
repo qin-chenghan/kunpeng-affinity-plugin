@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Shared constants and validators for the vLLM affinity transaction contract."""
 
 from kunpeng_affinity.core.errors import AffinityDiscoveryError

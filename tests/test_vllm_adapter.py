@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import os
@@ -109,7 +111,9 @@ class VllmGenericAdapterTest(unittest.TestCase):
                 {"KUNPENG_AFFINITY_IXSMI": "/tmp/test-ixsmi"},
                 clear=False,
             ),
-            patch("kunpeng_affinity.adapters.vllm_devices.IluvatarRuntimeProvider") as provider_type,
+            patch(
+                "kunpeng_affinity.adapters.vllm_devices.IluvatarRuntimeProvider"
+            ) as provider_type,
         ):
             provider_type.name = "iluvatar-runtime-pci"
             provider_type.return_value.name = "iluvatar-runtime-pci"
@@ -128,7 +132,9 @@ class VllmGenericAdapterTest(unittest.TestCase):
                 sysfs_root=self.root,
             )
 
-    def test_auto_provider_uses_platform_bdf_when_ascend_visibility_is_set(self) -> None:
+    def test_auto_provider_uses_platform_bdf_when_ascend_visibility_is_set(
+        self,
+    ) -> None:
         with patch.dict(
             os.environ,
             {"ASCEND_RT_VISIBLE_DEVICES": "0"},
@@ -151,7 +157,22 @@ class VllmGenericAdapterTest(unittest.TestCase):
             def get_all_gpu_pci_bus_ids(cls):
                 return {0: "0000:ab:00.0"}
 
-        with patch.dict(os.environ, {}, clear=True):
+        class FakeRuntimeProvider(StaticMappingProvider):
+            name = "iluvatar-runtime-pci"
+
+            def __init__(self, platform, *, ixsmi):
+                super().__init__({0: "0000:ab:00.0", 1: "0000:ac:00.0"})
+
+        environment = dict(os.environ)
+        environment.pop("ASCEND_RT_VISIBLE_DEVICES", None)
+        environment.pop("KUNPENG_AFFINITY_IXSMI", None)
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch(
+                "kunpeng_affinity.adapters.vllm_devices.IluvatarRuntimeProvider",
+                FakeRuntimeProvider,
+            ),
+        ):
             registry = create_vllm_provider_registry(IncompletePlatform)
 
         self.assertEqual(tuple(registry._providers), ("iluvatar-runtime-pci",))
@@ -285,7 +306,9 @@ class VllmGenericAdapterTest(unittest.TestCase):
         with self.assertRaisesRegex(AffinityDiscoveryError, "device count"):
             resolve_vllm_generic_affinity(EmptyPlatform, sysfs_root=self.root)
 
-    def test_empty_native_result_falls_back_even_when_platform_exposes_bdfs(self) -> None:
+    def test_empty_native_result_falls_back_even_when_platform_exposes_bdfs(
+        self,
+    ) -> None:
         query = types.SimpleNamespace(get_auto_numa_nodes=lambda: [])
         covered = types.SimpleNamespace(
             get_all_gpu_pci_bus_ids=lambda: {0: "0000:ab:00.0"},
@@ -347,9 +370,19 @@ class VllmGenericAdapterTest(unittest.TestCase):
     def test_generic_eligibility_allows_inherited_cpu_restriction(self) -> None:
         numa_utils = types.SimpleNamespace(_can_set_mempolicy=lambda: True)
         with (
+            patch.object(
+                os,
+                "sched_getaffinity",
+                side_effect=AssertionError(
+                    "generic eligibility must not reject cpuset"
+                ),
+                create=True,
+            ),
             patch(
-                "kunpeng_affinity.adapters.vllm_devices.os.sched_getaffinity",
-                side_effect=AssertionError("generic eligibility must not reject cpuset"),
+                "kunpeng_affinity.adapters.vllm_eligibility.sched_getaffinity",
+                side_effect=AssertionError(
+                    "generic eligibility must not reject cpuset"
+                ),
                 create=True,
             ),
             patch(
@@ -366,3 +399,7 @@ class VllmGenericAdapterTest(unittest.TestCase):
                 numa_utils,
                 sysfs_root=self.root,
             )
+
+
+if __name__ == "__main__":
+    unittest.main()

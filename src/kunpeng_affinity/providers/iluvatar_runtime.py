@@ -1,18 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Iluvatar runtime provider for logical-device to PCI-BDF mapping."""
 
 from __future__ import annotations
 
 import csv
 import io
-import re
 import subprocess
 from collections.abc import Callable
 from typing import Any
+
+import regex as re
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping
 from kunpeng_affinity.providers.base import CachedDeviceMapper, MappingBatch
 from kunpeng_affinity.topology.analyzer import normalize_bdf
+
+_IXSMI_QUERY = (
+    "--query-gpu=index,uuid,pci.bus_id",
+    "--format=csv,noheader,nounits",
+)
 
 _UUID_RE = re.compile(
     r"^(?:GPU-)?(?P<value>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -57,11 +65,6 @@ def parse_ixsmi_rows(output: str) -> tuple[tuple[int, str, str], ...]:
                 f"invalid ixsmi identity row: {values!r}",
                 code="RUNTIME_IDENTITY_INVALID",
             ) from exc
-        if bdf is None:
-            raise DeviceMappingError(
-                f"ixsmi returned an invalid PCI BDF: {values[bdf_index]!r}",
-                code="BDF_INVALID",
-            )
         index = _physical_index(values, uuid_index, bdf_index)
         if gpu_uuid in seen_uuids or bdf in seen_bdfs:
             raise DeviceMappingError(
@@ -127,7 +130,9 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
         self.timeout = timeout
         self._command_runner = command_runner or subprocess.run
 
-    def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
+    def _map_all(
+        self, contexts: tuple[DeviceContext, ...]
+    ) -> tuple[DeviceMapping, ...]:
         # Query the host-wide inventory once, then join each visible device by UUID.
         uuid_to_row = self._inventory()
         batch = MappingBatch()
@@ -148,7 +153,7 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
                 physical_device_id=physical_id,
                 evidence=(
                     "vllm.platform.get_device_uuid",
-                    "ixsmi --query-gpu=uuid,pci.bus_id",
+                    "ixsmi " + " ".join(_IXSMI_QUERY),
                     f"uuid={normalized_uuid}",
                 ),
             )
@@ -163,9 +168,17 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
             )
         try:
             return normalize_uuid(method(logical_device_id))
-        except (TypeError, ValueError, NotImplementedError, RuntimeError, OSError) as exc:
+        except (
+            IndexError,
+            TypeError,
+            ValueError,
+            NotImplementedError,
+            RuntimeError,
+            OSError,
+        ) as exc:
             raise DeviceMappingError(
-                f"vLLM GPU UUID query failed for logical device {logical_device_id}: {exc}",
+                f"vLLM GPU UUID query failed for logical device "
+                f"{logical_device_id}: {exc}",
                 code="RUNTIME_IDENTITY_UNAVAILABLE",
             ) from exc
 
@@ -173,11 +186,7 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
         # ixsmi is used only as a read-only UUID-to-BDF inventory source.
         try:
             completed = self._command_runner(
-                [
-                    self.ixsmi,
-                    "--query-gpu=index,uuid,pci.bus_id",
-                    "--format=csv,noheader,nounits",
-                ],
+                [self.ixsmi, *_IXSMI_QUERY],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -195,4 +204,7 @@ class IluvatarRuntimeProvider(CachedDeviceMapper):
                 code="RUNTIME_QUERY_FAILED",
             )
         rows = parse_ixsmi_rows(completed.stdout)
-        return {gpu_uuid: (physical_id, gpu_uuid, bdf) for physical_id, gpu_uuid, bdf in rows}
+        return {
+            gpu_uuid: (physical_id, gpu_uuid, bdf)
+            for physical_id, gpu_uuid, bdf in rows
+        }

@@ -246,8 +246,12 @@ stage_preflight() {
   echo "visibility_env=$VISIBILITY_ENV"
   echo "affinity_bdfs=${AFFINITY_BDFS:-<automatic PCI candidates>}"
   uname -a
-  git status --short --branch
-  git log -1 --oneline --decorate
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git status --short --branch
+    git log -1 --oneline --decorate
+  else
+    echo "git_metadata=unavailable"
+  fi
   "$python_bin" - <<'PY'
 import importlib.metadata as metadata
 import sys

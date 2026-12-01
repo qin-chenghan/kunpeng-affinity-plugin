@@ -427,10 +427,10 @@ class DeviceMapper(Protocol):
 
 Registry 按以下规则选择 Provider：
 
-1. 用户指定 Provider 时只探测该 Provider；
-2. 自动模式调用所有已注册 Provider 的只读 `probe()`；
+1. 用户指定 Provider 时只探测该 Provider；该 Provider 探测失败是致命错误；
+2. 自动模式调用所有已注册 Provider 的只读 `probe()`，单个 Provider 的探测异常不阻止其它 Provider 继续映射；
 3. 恰好一个 Provider 明确支持时选用；
-4. 零个支持时返回 `PROVIDER_NOT_FOUND`；
+4. 零个支持时返回 `PROVIDER_NOT_FOUND`，并汇总被跳过的探测失败信息；
 5. 多个 Provider 同时宣称支持时返回 `PROVIDER_AMBIGUOUS`，不按注册顺序猜测。
 
 Provider 可作为插件包内部模块，也可预留独立 entry point 扩展。无论采用哪种方式，Provider 输出必须先经过核心 BDF 和 sysfs 校验，不能直接成为可绑定结果。
@@ -1220,7 +1220,7 @@ Python 源码包（发布时可选 wheel）
 | vLLM `v0.23.0` 完整集成 | 部分验证 | 源码契约、entry point 元数据、受控 Hook 行为和 vendor-local TP=1 真实强制 generic 服务已确认；目标 CoreX 构建的权威 TP=4 `serve` 路径尚未证明在父进程足够早地调用 loader，四 rank Worker 和完整服务链仍待验证。 |
 | SGLang 适配 | 已实现，真实服务部分验证 | 已加入 SGLang 0.5.18 的版本门禁、NUMA 查询签名检查、general-plugin entry point、Torch runtime facade、direct-BDF、Ascend sysfs 和 Iluvatar UUID-BDF 适配；Ascend 的 auto、wrapper 和显式 Provider 均不依赖 `torch.cuda.device_count()`。0.5.17.dev386+gc5bd3d7dc 的早期真实服务验证仍作为历史记录保留，但该构建不在当前版本门禁内。Ascend TP=4 普通 Engine 已完成真实服务启动、请求和插件路径日志验证；逐进程 rank、CPU affinity 和 memory policy 仍待补齐。未验证的 Data Parallel、Ray 以及会覆盖结果的 `SGLANG_SET_CPU_AFFINITY` 配置会在 generic fallback 前安全退出。 |
 
-当前源码单元测试共 185 项，覆盖通用拓扑、Provider/批量解析、Registry 无匹配/歧义/显式选择、上下文 BDF、vLLM 平台 BDF 映射及不完整能力回退、Iluvatar UUID→BDF 映射、Ascend sysfs BDF 映射、vLLM Ascend 可见批次、SGLang Torch runtime facade、SGLang 显式/native/generic 决策、SGLang 版本与 Hook 签名门禁、受支持契约的 Hook 注册、未验证调用路径保护、SGLang Ascend 三种 Provider 选择、CUDA 设备数为零时的 Ascend 可见批次与 NUMA fixture、稳定 fingerprint 与可见顺序变化、PCI class 候选发现、node 配置事务与回滚、模拟 vLLM Hook、native 校验、generic 回退、三种插件模式、visibility 提交前变化、兼容门控、显式字段保护和框架执行异常传播。提交 `0e8367e` 已在 vLLM 0.26 单 GPU 隔离环境重新验证（该版本不在当前版本门禁内，结果为历史证据）：真实插件 entry point 被加载；强制 generic 路径确认 native 查询未调用；auto-fallback 路径确认受控 native 查询调用一次并返回无结果后进入 Registry generic；两条路径均经平台 API 映射到 BDF、生成并复核 fingerprint、通过 Linux sysfs 得出节点，并由原 vLLM `numactl` wrapper 将 dummy Worker CPU affinity 收窄到目标节点，memory policy 也与目标节点一致。后续 vLLM 0.23 vendor-local TP=1 真实强制 generic 服务进一步验证了 EngineCore CPU affinity、请求可用性和 36/36 输出一致性；权威 Qwen3-32B TP=4 仍受目标构建的插件加载可达性和四 rank 白盒证据阻塞。SGLang Ascend TP=4 已完成真实服务启动和请求，不再是纯 fixture 证据，但逐进程绑定和正式性能验收仍待完成。
+当前源码单元测试共 205 项，覆盖通用拓扑、Provider/批量解析、Registry 无匹配/歧义/显式选择、自动选择跳过单 Provider 探测失败、显式 Provider 探测失败致命、上下文 BDF、vLLM 平台 BDF 映射及不完整能力回退、Iluvatar UUID→BDF 映射、Ascend sysfs BDF 映射、vLLM Ascend 可见批次、SGLang Torch runtime facade、SGLang 显式/native/generic 决策、SGLang 版本与 Hook 签名门禁、受支持契约的 Hook 注册、未验证调用路径保护、SGLang Ascend 三种 Provider 选择、CUDA 设备数为零时的 Ascend 可见批次与 NUMA fixture、稳定 fingerprint 与可见顺序变化、PCI class 候选发现、node 配置事务与回滚、模拟 vLLM Hook、native 校验、generic 回退、三种插件模式、visibility 提交前变化、兼容门控、显式字段保护、参数顺序绑定、批量结果契约校验、CPU 编号上限、配置路径解析失败和框架执行异常传播。提交 `0e8367e` 已在 vLLM 0.26 单 GPU 隔离环境重新验证（该版本不在当前版本门禁内，结果为历史证据）：真实插件 entry point 被加载；强制 generic 路径确认 native 查询未调用；auto-fallback 路径确认受控 native 查询调用一次并返回无结果后进入 Registry generic；两条路径均经平台 API 映射到 BDF、生成并复核 fingerprint、通过 Linux sysfs 得出节点，并由原 vLLM `numactl` wrapper 将 dummy Worker CPU affinity 收窄到目标节点，memory policy 也与目标节点一致。后续 vLLM 0.23 vendor-local TP=1 真实强制 generic 服务进一步验证了 EngineCore CPU affinity、请求可用性和 36/36 输出一致性；权威 Qwen3-32B TP=4 仍受目标构建的插件加载可达性和四 rank 白盒证据阻塞。SGLang Ascend TP=4 已完成真实服务启动和请求，不再是纯 fixture 证据，但逐进程绑定和正式性能验收仍待完成。
 
 ### 21.2 vLLM 自动绑核运行闭环
 

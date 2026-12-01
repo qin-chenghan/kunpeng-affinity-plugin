@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Logical-device to PCI-BDF provider interfaces and implementations."""
 
 from kunpeng_affinity.providers.ascend_sysfs import AscendSysfsProvider

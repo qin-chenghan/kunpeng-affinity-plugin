@@ -35,7 +35,7 @@
 
 - Linux 多 NUMA 节点系统；单 NUMA 节点系统没有自动 NUMA 优化目标。
 - Python 3.10 或更高版本。
-- Python 包 `packaging>=21`。
+- Python 包 `packaging>=21` 和 `regex`。
 - 受支持的 vLLM 或 SGLang，以及与设备匹配的驱动、Runtime 和框架扩展。
 - 可读的 PCI、NUMA 和 CPU sysfs。
 - 可加载且可用的 `libnuma.so` 或 `libnuma.so.1`。
@@ -93,7 +93,7 @@ SGLang V1 可省略 `numactl` 命令检查。检查结果只证明当前进程�
 <python> -m pip install --no-deps --no-build-isolation -e .
 ```
 
-`--no-deps` 不会补装缺失依赖。安装前应确认 Python、`packaging`、框架和系统 NUMA 组件已经就绪。
+`--no-deps` 不会补装缺失依赖。安装前应确认 Python、`packaging`、`regex`、框架和系统 NUMA 组件已经就绪。
 
 ### 4.2 检查安装结果
 

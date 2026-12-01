@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Provider SPI for framework-visible device identity."""
 
 from __future__ import annotations
@@ -30,7 +32,8 @@ class MappingBatch:
             bdf = normalize_bdf(raw_bdf)
         except (TypeError, ValueError) as exc:
             raise DeviceMappingError(
-                f"invalid BDF for logical device {context.logical_device_id}: {raw_bdf!r}",
+                f"invalid BDF for logical device {context.logical_device_id}: "
+                f"{raw_bdf!r}",
                 code="BDF_INVALID",
             ) from exc
         if bdf in self._seen_bdfs:

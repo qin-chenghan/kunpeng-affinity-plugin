@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """vLLM platform adapter for logical-device to PCI-BDF mapping."""
 
 from __future__ import annotations
@@ -26,7 +28,9 @@ class VllmPlatformProvider(CachedDeviceMapper):
         super().__init__()
         self.platform = platform
 
-    def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
+    def _map_all(
+        self, contexts: tuple[DeviceContext, ...]
+    ) -> tuple[DeviceMapping, ...]:
         bus_ids = self._bus_ids()
         batch = MappingBatch()
         for context in contexts:
@@ -82,7 +86,8 @@ class VllmPlatformProvider(CachedDeviceMapper):
             physical_id = method(context.logical_device_id)
         except (IndexError, TypeError, ValueError, RuntimeError) as exc:
             raise DeviceMappingError(
-                f"vLLM platform could not map logical device {context.logical_device_id} to a physical device: {exc}",
+                f"vLLM platform could not map logical device "
+                f"{context.logical_device_id} to a physical device: {exc}",
                 code="DEVICE_MAPPING_UNAVAILABLE",
             ) from exc
         if not isinstance(physical_id, int) or physical_id < 0:

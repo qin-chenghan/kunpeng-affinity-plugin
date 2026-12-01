@@ -1,11 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Ascend logical-device to PCI-BDF mapping through environment and sysfs."""
 
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+import regex as re
 
 from kunpeng_affinity.core.errors import DeviceMappingError
 from kunpeng_affinity.core.models import DeviceContext, DeviceMapping, ProbeResult
@@ -100,7 +103,9 @@ class AscendSysfsProvider:
     ) -> None:
         self.sysfs_root = Path(sysfs_root)
         self.environ = os.environ if environ is None else environ
-        self._probe_cache: tuple[tuple[DeviceContext, ...], tuple[DeviceMapping, ...]] | None = None
+        self._probe_cache: (
+            tuple[tuple[DeviceContext, ...], tuple[DeviceMapping, ...]] | None
+        ) = None
 
     def probe(self, contexts: Sequence[DeviceContext]) -> ProbeResult:
         ordered_contexts = tuple(contexts)
@@ -124,7 +129,9 @@ class AscendSysfsProvider:
             return cached[1]
         return self._map_all(ordered_contexts)
 
-    def _map_all(self, contexts: tuple[DeviceContext, ...]) -> tuple[DeviceMapping, ...]:
+    def _map_all(
+        self, contexts: tuple[DeviceContext, ...]
+    ) -> tuple[DeviceMapping, ...]:
         visible_ids = parse_visible_device_ids(self.environ.get(ASCEND_VISIBLE_DEVICES))
         if len(visible_ids) != len(contexts):
             raise DeviceMappingError(
@@ -171,7 +178,13 @@ class AscendSysfsProvider:
 
     def _read_mapping(self) -> dict[int, str]:
         attribute_paths = sorted(
-            (path for path in (self.sysfs_root / "bus/pci/devices").glob(f"*/{_BDF_TO_DEVID}") if path.is_file()),
+            (
+                path
+                for path in (self.sysfs_root / "bus/pci/devices").glob(
+                    f"*/{_BDF_TO_DEVID}"
+                )
+                if path.is_file()
+            ),
             key=lambda path: str(path),
         )
         if not attribute_paths:
@@ -182,7 +195,9 @@ class AscendSysfsProvider:
         tables: list[dict[int, str]] = []
         for path in attribute_paths:
             try:
-                tables.append(parse_bdf_to_devid_table(path.read_text(encoding="ascii")))
+                tables.append(
+                    parse_bdf_to_devid_table(path.read_text(encoding="ascii"))
+                )
             except UnicodeDecodeError as exc:
                 raise DeviceMappingError(
                     f"Ascend sysfs attribute is not ASCII: {path}",

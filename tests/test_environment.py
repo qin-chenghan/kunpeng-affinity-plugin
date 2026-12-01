@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import io
@@ -5,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from kunpeng_affinity.topology.environment import discover_pci_candidates, main
 
@@ -59,8 +62,41 @@ class EnvironmentProbeTest(unittest.TestCase):
             exit_code = main(["--sysfs-root", str(self.root)])
 
         self.assertEqual(exit_code, 3)
-        self.assertIn("probe_status:  failed", output.getvalue())
-        self.assertIn("AFFINITY_BDFS", output.getvalue())
+        self.assertRegex(output.getvalue(), r"probe_status:\s+failed")
+        self.assertIn("set AFFINITY_BDFS", output.getvalue())
+
+    def test_explicit_bdf_probe_succeeds(self) -> None:
+        root_bus = self.root / "devices/pci0000:00"
+        bridge = root_bus / "0000:00:01.0"
+        endpoint = bridge / "0000:01:00.0"
+        endpoint.mkdir(parents=True)
+        (endpoint / "class").write_text("0x030200", encoding="ascii")
+        (endpoint / "numa_node").write_text("0", encoding="ascii")
+        (bridge / "class").write_text("0x060400", encoding="ascii")
+        (bridge / "numa_node").write_text("0", encoding="ascii")
+        (self.root / "bus/pci/devices/0000:01:00.0").symlink_to(endpoint)
+        node = self.root / "devices/system/node/node0"
+        node.mkdir(parents=True)
+        (node / "cpulist").write_text("0-3", encoding="ascii")
+        cpu_root = self.root / "devices/system/cpu"
+        cpu_root.mkdir(parents=True)
+        (cpu_root / "online").write_text("0-3", encoding="ascii")
+        output = io.StringIO()
+
+        with (
+            patch("os.sched_getaffinity", return_value={0, 1, 2, 3}, create=True),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["--sysfs-root", str(self.root), "--bdf", "0000:01:00.0"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertRegex(output.getvalue(), r"probe_status:\s+success")
+        candidates = [
+            line.split("bdf=", 1)[1].split()[0]
+            for line in output.getvalue().splitlines()
+            if line.startswith("candidate:") and "bdf=" in line
+        ]
+        self.assertEqual(candidates, ["0000:01:00.0"])
 
 
 if __name__ == "__main__":

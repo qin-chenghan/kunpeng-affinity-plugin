@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Validate committed vLLM affinity results before reuse."""
 
 from __future__ import annotations
@@ -40,11 +42,19 @@ def _consumed_indices(
     )
     get_gpu_index = getattr(numa_utils, "_get_gpu_index", None)
     try:
-        index = get_gpu_index(parallel_config, local_rank, dp_local_rank) if callable(get_gpu_index) else local_rank
+        index = (
+            get_gpu_index(parallel_config, local_rank, dp_local_rank)
+            if callable(get_gpu_index)
+            else local_rank
+        )
     except (IndexError, TypeError, ValueError, AttributeError) as exc:
-        raise invalid_transaction("vLLM could not compute the inherited worker GPU index") from exc
+        raise invalid_transaction(
+            "vLLM could not compute the inherited worker GPU index"
+        ) from exc
     require_transaction(
-        isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(nodes),
+        isinstance(index, int)
+        and not isinstance(index, bool)
+        and 0 <= index < len(nodes),
         f"inherited worker GPU index {index!r} is outside marker nodes",
     )
     return [index]
@@ -76,13 +86,17 @@ def validate_inherited_vllm_transaction(
             sysfs_root=sysfs_root,
         )
         if current != marker.visibility_fingerprint:
-            raise invalid_transaction("vLLM affinity snapshot changed before same-process reuse")
+            raise invalid_transaction(
+                "vLLM affinity snapshot changed before same-process reuse"
+            )
         return
 
     try:
         allowed_cpus = frozenset(os.sched_getaffinity(0))
     except (AttributeError, OSError) as exc:
-        raise invalid_transaction("cannot read child CPU constraints for inherited affinity") from exc
+        raise invalid_transaction(
+            "cannot read child CPU constraints for inherited affinity"
+        ) from exc
 
     for index in _consumed_indices(
         numa_utils,
@@ -95,7 +109,8 @@ def validate_inherited_vllm_transaction(
         expected_mapping = marker.mappings[index]
         expected_resolution = marker.resolutions[index]
         require_transaction(
-            isinstance(expected_mapping, dict) and isinstance(expected_resolution, dict),
+            isinstance(expected_mapping, dict)
+            and isinstance(expected_resolution, dict),
             "vLLM affinity transaction contains an invalid device snapshot",
         )
         current = resolve_vllm_consumed_device(

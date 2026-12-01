@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
 import copy
@@ -18,7 +20,10 @@ class VllmConfigCommitTest(unittest.TestCase):
         commit = commit_vllm_nodes(config, [1, 2], visibility_fingerprint="fp")
         self.assertEqual(config.numa_bind_nodes, [1, 2])
         self.assertEqual(config._kunpeng_affinity_transaction["status"], "APPLIED")
-        copy.deepcopy(config._kunpeng_affinity_transaction)
+        self.assertEqual(
+            copy.deepcopy(config._kunpeng_affinity_transaction),
+            config._kunpeng_affinity_transaction,
+        )
         commit.mark_committed()
         self.assertEqual(config._kunpeng_affinity_transaction["status"], "COMMITTED")
         commit.rollback()
@@ -37,11 +42,49 @@ class VllmConfigCommitTest(unittest.TestCase):
     def test_rejects_conflicting_concurrent_commit(self) -> None:
         config = types.SimpleNamespace(numa_bind_nodes=[2])
 
-        with self.assertRaisesRegex(AffinityDiscoveryError, "changed concurrently") as captured:
+        with self.assertRaisesRegex(
+            AffinityDiscoveryError, "changed concurrently"
+        ) as captured:
             commit_vllm_nodes(config, [1])
 
         self.assertEqual(captured.exception.code, "CONCURRENT_CONFIG_CONFLICT")
         self.assertEqual(config.numa_bind_nodes, [2])
+
+    def test_mark_committed_rejects_marker_changed_from_applied(self) -> None:
+        config = types.SimpleNamespace(numa_bind_nodes=None)
+        commit = commit_vllm_nodes(config, [1])
+        config._kunpeng_affinity_transaction["status"] = "PREPARED"
+
+        with self.assertRaisesRegex(
+            AffinityDiscoveryError, "not in APPLIED state"
+        ) as captured:
+            commit.mark_committed()
+
+        self.assertEqual(captured.exception.code, "TRANSACTION_STATE_INVALID")
+        self.assertEqual(config.numa_bind_nodes, [1])
+
+    def test_commit_failure_restores_marker_and_nodes(self) -> None:
+        class UnwritableConfig:
+            numa_bind_nodes: list[int] | None
+
+            def __init__(self) -> None:
+                object.__setattr__(self, "numa_bind_nodes", None)
+
+            def __setattr__(self, name, value) -> None:
+                if name == "numa_bind_nodes" and value is not None:
+                    raise AttributeError("read-only configuration")
+                object.__setattr__(self, name, value)
+
+        config = UnwritableConfig()
+
+        with self.assertRaisesRegex(
+            AffinityDiscoveryError, "cannot commit NUMA nodes"
+        ) as captured:
+            commit_vllm_nodes(config, [1])
+
+        self.assertEqual(captured.exception.code, "CONFIG_COMMIT_FAILED")
+        self.assertIsNone(config.numa_bind_nodes)
+        self.assertFalse(hasattr(config, "_kunpeng_affinity_transaction"))
 
     def test_rollback_does_not_overwrite_later_configuration(self) -> None:
         config = types.SimpleNamespace(numa_bind_nodes=None)

@@ -60,9 +60,13 @@ one batch must carry the same value. Different fingerprints return
 ## Provider selection
 
 `ProviderRegistry.select()` supports an explicitly requested provider or
-automatic selection. Automatic selection succeeds only when exactly one
-registered provider reports support. Zero providers returns
-`PROVIDER_NOT_FOUND`; multiple providers returns `PROVIDER_AMBIGUOUS`.
+automatic selection. Automatic selection probes every registered provider;
+a provider whose probe raises a selection error is skipped so that another
+provider can still map the devices. Selection succeeds only when exactly one
+remaining provider reports support. Zero providers returns
+`PROVIDER_NOT_FOUND` with the skipped probe failures in the message; multiple
+providers returns `PROVIDER_AMBIGUOUS`. An explicitly requested provider is
+not best-effort: its probe failure is fatal.
 
 ## Verification
 
